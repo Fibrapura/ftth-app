@@ -434,28 +434,81 @@ function limpiarTextoMtextDxf(raw) {
     .trim();
 }
 
+// Capas de base cartográfica / catastro que se ignoran para no colar portales ("1-3", "2-4")
+const CAPAS_IGNORAR_DXF = [
+  "CATASTRO", "CALLE", "CALLEJERO", "PORTAL", "PARCELA", "MANZANA",
+  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "FACHADA", "NUMERACION"
+];
+
+function esCapaCartograficaIgnorada(layerName) {
+  if (!layerName) return false;
+  const up = normTexto(layerName).toUpperCase();
+  return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
+}
+
+// Parser tolerante EXCLUSIVO para planos .DXF (normaliza a formato oficial de 2 dígitos)
+function normalizarCodigoDxfTolerante(raw) {
+  if (!raw) return null;
+  const padded = " " + String(raw).trim().toUpperCase() + " ";
+  const pad2 = n => String(n).padStart(2, "0");
+
+  // 1) Empalme RD: E-24-02, E-24-2, E 24-2
+  let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+      return { tipo: "EMPALME_RD", codigo: `E-${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  // 2) Empalme RA: E-AGUI-01, E-AGUI-1, E-VPLA-02
+  m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
+  if (m && PREFIJOS_OFICIALES.includes(m[1])) {
+    const n2 = Number(m[2]);
+    if (n2 >= 1 && n2 <= 64) {
+      return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${pad2(n2)}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
+    }
+  }
+
+  // 3) Nodo: NODO 01 .. NODO 45, NODO 5, N-05, N-5 (descarta N-332 porque >99)
+  m = padded.match(/(?:^|[^A-Z0-9-])(?:NODO|N)[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1]);
+    if (n1 >= 1 && n1 <= 99) {
+      return { tipo: "NODO", codigo: `N-${pad2(n1)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: 1, prefijo: "" };
+    }
+  }
+
+  // 4) CTO: 20-02, 20-2, 4-2, CTO 20-2 (descarta portales 78-79, 97-98 porque >64 y fechas 24-11-26)
+  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,2})(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+      return { tipo: "CTO", codigo: `${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  return null;
+}
+
 function pareceCodigoFtthMalFormado(token) {
   const t = String(token || "").trim().toUpperCase();
-  if (!t || t.length > 16) return false;
-  // Detecta intentos de código FTTH que incumplen la norma de 2 dígitos o prefijo oficial
-  if (/^NODO\s*\d{1,3}$/.test(t)) return true;
+  if (!t || t.length > 18) return false;
+  if (/^NODO[\s-]*\d{1,3}$/.test(t)) return true;
   if (/^N-\d{1,3}$/.test(t)) return true;
   if (/^E-[A-Z0-9]{1,6}-\d{1,3}$/.test(t)) return true;
   if (/^E-\d{1,3}$/.test(t)) return true;
-  if (/^CTO[\s-]*\d{1,2}-\d{1,2}$/.test(t)) return true;
-  if (/^\d{1,2}-\d{1,2}$/.test(t)) return true;
+  if (/^CTO[\s-]*\d{1,3}-\d{1,3}$/.test(t)) return true;
   return false;
 }
 
 function inferirPuebloDesdeNombreArchivoDxf(fileName) {
   const base = normTexto(String(fileName || "").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " "));
-  // 1) Coincidencia exacta/parcial con pueblos del catálogo (priorizando nombres más largos como "Vera Playa" antes que "Vera")
   const ordenados = [...FTTH_STATE.pueblosCatalogo].sort((a, b) => b.pueblo.length - a.pueblo.length);
   for (const p of ordenados) {
     if (base.includes(normTexto(p.pueblo))) return p.pueblo;
     if (p.prefijo && new RegExp(`\\b${normTexto(p.prefijo)}\\b`).test(base)) return p.pueblo;
   }
-  // 2) Si no coincide con ninguno conocido, usa el nombre limpio del archivo
   const limpio = String(fileName || "").replace(/\.[^/.]+$/, "").trim();
   return limpio || "Sin_Pueblo";
 }
@@ -469,12 +522,14 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
   let enSeccionEntities = false;
   let esperandoNombreSeccion = false;
   let entTipo = "";
+  let entLayer = "";
   let entTextParts = [];
   let x10 = null, y20 = null, x11 = null, y21 = null;
 
   function procesarEntidadActual() {
     if (!entTipo || !entTextParts.length) return;
     if (entTipo !== "TEXT" && entTipo !== "MTEXT" && entTipo !== "ATTRIB") return;
+    if (esCapaCartograficaIgnorada(entLayer)) return;
 
     const textoCompleto = limpiarTextoMtextDxf(entTextParts.join(""));
     if (!textoCompleto) return;
@@ -486,7 +541,7 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
 
     const trozos = textoCompleto.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
     trozos.forEach(trozo => {
-      const info = normalizarCodigoStrict(trozo);
+      const info = normalizarCodigoDxfTolerante(trozo);
       if (info) {
         puntos[info.codigo] = {
           lat: wgs.lat,
@@ -497,7 +552,8 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
           numCaja: info.numCaja
         };
       } else if (pareceCodigoFtthMalFormado(trozo)) {
-        const keyDesc = `${nombreArchivo} -> "${trozo}"`;
+        const capaTag = entLayer ? `[${entLayer}] ` : "";
+        const keyDesc = `${nombreArchivo} -> ${capaTag}"${trozo}"`;
         if (!descartadosSet.has(keyDesc)) {
           descartadosSet.add(keyDesc);
           descartados.push(keyDesc);
@@ -531,10 +587,12 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
     if (code === "0") {
       procesarEntidadActual();
       entTipo = val.toUpperCase();
+      entLayer = "";
       entTextParts = [];
       x10 = null; y20 = null; x11 = null; y21 = null;
     } else if (entTipo === "TEXT" || entTipo === "MTEXT" || entTipo === "ATTRIB") {
-      if (code === "1" || code === "3") entTextParts.push(val);
+      if (code === "8") entLayer = val;
+      else if (code === "1" || code === "3") entTextParts.push(val);
       else if (code === "10") x10 = parseFloat(val);
       else if (code === "20") y20 = parseFloat(val);
       else if (code === "11") x11 = parseFloat(val);
