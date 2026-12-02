@@ -4,6 +4,12 @@
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
+const EXEC_URL_REV = "v3.1";
+
+if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
+  localStorage.removeItem("ftth_script_url");
+  localStorage.setItem("ftth_exec_rev", EXEC_URL_REV);
+}
 
 const PREFIJOS_OFICIALES = [
   "ANTS", "CAMH", "SISI", "VERA", "TURR", "GARR", "SJT", "VPLA", "GALL", "MOJC",
@@ -95,7 +101,7 @@ function normalizarCodigoStrict(raw) {
   let m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
       return { tipo: "EMPALME_RD", codigo: `E-${m[1]}-${m[2]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
@@ -104,7 +110,7 @@ function normalizarCodigoStrict(raw) {
   m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*([A-Z]{3,4})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
-    if (n2 >= 1 && n2 <= 64) {
+    if (n2 >= 1 && n2 <= 99) {
       return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${m[2]}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
     }
   }
@@ -113,7 +119,7 @@ function normalizarCodigoStrict(raw) {
   m = padded.match(/(?:^|[^A-Z0-9-])(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
       return { tipo: "CTO", codigo: `${m[1]}-${m[2]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
@@ -145,7 +151,7 @@ function textoMoverElemento(tipo) {
 
 function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
   const n = String(Math.max(1, Math.min(99, Number(numNodo) || 1))).padStart(2, "0");
-  const c = String(Math.max(1, Math.min(64, Number(numCaja) || 1))).padStart(2, "0");
+  const c = String(Math.max(1, Math.min(99, Number(numCaja) || 1))).padStart(2, "0");
   if (tipo === "NODO") return `N-${n}`;
   if (tipo === "EMPALME_RD") return `E-${n}-${c}`;
   if (tipo === "EMPALME_RA") {
@@ -263,25 +269,14 @@ async function idbLimpiarBlobsHuerfanos(idsActivosSet) {
 }
 
 // ==================== COMUNICACIÓN SEGURA CON CÓDIGO.GS ====================
-function getExecUrl() {
-  return (FTTH_STATE.scriptUrl || DEFAULT_EXEC_URL).trim();
-}
-
-function interpretarRespuestaAppsScript(resp, textBody) {
-  const trimmed = String(textBody || "").trim();
-  if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.includes("accounts.google.com")) {
-    throw new Error("PERMISOS_GAS: Google Apps Script devolvió una pantalla de acceso en vez de JSON. Revisa que esté desplegado como 'Cualquier persona'.");
-  }
-  let data;
+async function fetchConFallback(urlStr, options) {
   try {
-    data = JSON.parse(trimmed);
-  } catch (_) {
-    throw new Error(`HTTP ${resp.status}: Respuesta inesperada del servidor (${trimmed.slice(0, 90)})`);
+    return await fetch(urlStr, { ...options, credentials: "omit", redirect: "follow" });
+  } catch (err1) {
+    if (err1 && err1.name === "AbortError") throw err1;
+    // Reintento automático si una extensión o política del perfil bloqueó credentials:"omit"
+    return await fetch(urlStr, { ...options, redirect: "follow" });
   }
-  if (data && data.error === "PIN_INVALIDO") {
-    throw new Error("PIN_INVALIDO");
-  }
-  return data;
 }
 
 async function apiGet(paramsObj, timeoutMs = 25000) {
@@ -294,12 +289,7 @@ async function apiGet(paramsObj, timeoutMs = 25000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(url.toString(), {
-      method: "GET",
-      credentials: "omit",
-      redirect: "follow",
-      signal: ctrl.signal
-    });
+    const resp = await fetchConFallback(url.toString(), { method: "GET", signal: ctrl.signal });
     const text = await resp.text();
     return interpretarRespuestaAppsScript(resp, text);
   } catch (err) {
@@ -315,12 +305,10 @@ async function apiPost(payloadObj, timeoutMs = 35000) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(getExecUrl(), {
+    const resp = await fetchConFallback(getExecUrl(), {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: body,
-      credentials: "omit",
-      redirect: "follow",
       signal: ctrl.signal
     });
     const text = await resp.text();
