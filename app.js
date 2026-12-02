@@ -314,6 +314,8 @@ function crearTarjetaNueva(opts = {}) {
     lng: typeof opts.lng === "number" ? opts.lng : null,
     editadoManual: Boolean(opts.editadoManual),
     bloqueadaCompletar: Boolean(opts.bloqueadaCompletar),
+    dxfAsignado: Boolean(opts.dxfAsignado),
+    separadaManual: Boolean(opts.separadaManual),
     candidatosCercanos: [],
     alertas: [],
     fotos: []
@@ -497,11 +499,7 @@ function elegirOCrearTarjetaParaFoto(fotoObj, origen, esLoteSinExif) {
       }
     }
     // En CTOs (paquete o cámara), si la misma vista ya existe en la tarjeta actual, abrimos nueva solo si viene de paquete
-    if (origen === "PAQUETE" && actual.tipo === "CTO" && actual.fotos.some(f => f.vista === fotoObj.vista)) {
-      const nueva = crearTarjetaNueva({ lat: fotoObj.lat, lng: fotoObj.lng });
-      APP_DATA.cards.push(nueva);
-      return nueva;
-    }
+    
   }
 
   return actual;
@@ -662,9 +660,13 @@ async function procesarColaOcr() {
     }
 
     delete foto.ocrBase64Temp;
+    fusionarTarjetasDuplicadas();
     await guardarSesionYRender();
   }
 
+ reagruparFotosHuerfanasPorCercania(); 
+ fusionarTarjetasDuplicadas(); 
+ await guardarSesionYRender(); 
   APP_DATA.ocrRunning = false;
   if (hint) hint.textContent = "OCR listo";
 }
@@ -796,6 +798,7 @@ function evaluarCruceDxfDeTarjeta(card) {
             card.numCaja = info.numCaja;
             if (info.prefijo) card.prefijoRA = info.prefijo;
             card.codigo = info.codigo;
+            card.dxfAsignado = true;
           }
         } else {
           // Portales cercanos sin OCR -> barra de selección rápida en 1 toque
@@ -1169,6 +1172,7 @@ function separarFotoANuevaTarjeta(cardId, fotoId) {
     provincia: orig.provincia,
     lat: foto.lat,
     lng: foto.lng
+    separadaManual: true
   });
   nueva.fotos.push(foto);
   APP_DATA.cards.push(nueva);
