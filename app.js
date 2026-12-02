@@ -664,11 +664,99 @@ async function procesarColaOcr() {
     await guardarSesionYRender();
   }
 
- reagruparFotosHuerfanasPorCercania(); 
- fusionarTarjetasDuplicadas(); 
- await guardarSesionYRender(); 
+  reagruparFotosHuerfanasPorCercania();
+  fusionarTarjetasDuplicadas();
+  await guardarSesionYRender();
   APP_DATA.ocrRunning = false;
   if (hint) hint.textContent = "OCR listo";
+}
+
+function tieneIdentidadConfirmada(card) {
+  if (!card) return false;
+  return Boolean(
+    card.bloqueadaCompletar ||
+    card.editadoManual ||
+    card.dxfAsignado ||
+    card.fotos.some(f => Boolean(f.ocrCodigo))
+  );
+}
+
+function fusionarTarjetasDuplicadas() {
+  for (let i = 0; i < APP_DATA.cards.length; i++) {
+    const base = APP_DATA.cards[i];
+    if (!base || base.separadaManual || !tieneIdentidadConfirmada(base)) continue;
+
+    for (let j = APP_DATA.cards.length - 1; j > i; j--) {
+      const otra = APP_DATA.cards[j];
+      if (!otra || otra.separadaManual || !tieneIdentidadConfirmada(otra)) continue;
+      if (base.codigo !== otra.codigo) continue;
+
+      const pueblosCompatibles =
+        !base.pueblo || !otra.pueblo || normTexto(base.pueblo) === normTexto(otra.pueblo);
+      if (!pueblosCompatibles) continue;
+
+      if (!base.pueblo && otra.pueblo) {
+        base.pueblo = otra.pueblo;
+        base.provincia = otra.provincia;
+        base.prefijoRA = otra.prefijoRA;
+      }
+      if (base.lat === null && otra.lat !== null) {
+        base.lat = otra.lat;
+        base.lng = otra.lng;
+      }
+      if (otra.bloqueadaCompletar) base.bloqueadaCompletar = true;
+      if (otra.editadoManual) base.editadoManual = true;
+      if (otra.dxfAsignado) base.dxfAsignado = true;
+
+      base.fotos.push(...otra.fotos);
+      if (APP_DATA.activeCardId === otra.id) APP_DATA.activeCardId = base.id;
+      APP_DATA.cards.splice(j, 1);
+      recalcularIdentidadYAlertasTarjeta(base);
+    }
+  }
+}
+
+function reagruparFotosHuerfanasPorCercania() {
+  const confirmadas = APP_DATA.cards.filter(c => tieneIdentidadConfirmada(c) && !c.separadaManual);
+  if (!confirmadas.length) return;
+
+  for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
+    const card = APP_DATA.cards[i];
+    if (card.separadaManual || tieneIdentidadConfirmada(card)) continue;
+
+    const restantes = [];
+    for (const f of card.fotos) {
+      let mejorDestino = null;
+      let mejorDist = Infinity;
+
+      for (const dest of confirmadas) {
+        if (dest.id === card.id) continue;
+        for (const df of dest.fotos) {
+          const okTiempo = f.dateMs && df.dateMs && Math.abs(f.dateMs - df.dateMs) <= 4 * 60000;
+          const okGps = f.lat !== null && df.lat !== null && distanciaMetros(f.lat, f.lng, df.lat, df.lng) <= 25;
+          if (okTiempo && okGps) {
+            const d = distanciaMetros(f.lat, f.lng, df.lat, df.lng);
+            if (d < mejorDist) {
+              mejorDist = d;
+              mejorDestino = dest;
+            }
+          }
+        }
+      }
+
+      if (mejorDestino) {
+        mejorDestino.fotos.push(f);
+        recalcularIdentidadYAlertasTarjeta(mejorDestino);
+      } else {
+        restantes.push(f);
+      }
+    }
+
+    card.fotos = restantes;
+    if (card.fotos.length === 0) {
+      APP_DATA.cards.splice(i, 1);
+    }
+  }
 }
 
 function aplicarResultadoOcrATarjeta(card, foto, info, esLoteSinExif) {
@@ -1165,7 +1253,7 @@ function separarFotoANuevaTarjeta(cardId, fotoId) {
   const nueva = crearTarjetaNueva({
     tipo: info ? info.tipo : orig.tipo,
     numNodo: info ? info.numNodo : orig.numNodo,
-    numCaja: info ? info.numCaja : Math.min(64, orig.numCaja + 1),
+    numCaja: info ? info.numCaja : Math.min(99, orig.numCaja + 1),
     prefijoRA: info ? info.prefijo : orig.prefijoRA,
     codigo: info ? info.codigo : undefined,
     pueblo: orig.pueblo,
@@ -1230,7 +1318,7 @@ function construirHtmlRuletaCabecera(card) {
       });
 
   const col3Desactivada = card.tipo === "NODO";
-  const col3Items = Array.from({ length: 64 }, (_, i) => {
+  const col3Items = Array.from({ length: 99 }, (_, i) => {
     const s = String(i + 1).padStart(2, "0");
     return { v: String(i + 1), l: s };
   });
