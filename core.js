@@ -13,24 +13,24 @@ const PREFIJOS_OFICIALES = [
 // Catálogo base (se fusiona dinámicamente con carpetas de Drive y pueblos del .DXF)
 const CATALOGO_PUEBLOS_BASE = [
   { provincia: "Almería", pueblo: "Antas", prefijo: "ANTS", lat: 37.245, lng: -1.917 },
-  { provincia: "Almería", pueblo: "Campohermoso", prefijo: "CAMH", lat: 36.939, lng: -2.133 },
+  { provincia: "Almería", pueblo: "Campo Hermoso", prefijo: "CAMH", lat: 36.939, lng: -2.133 },
   { provincia: "Almería", pueblo: "Garrucha", prefijo: "GARR", lat: 37.181, lng: -1.823 },
   { provincia: "Almería", pueblo: "Los Gallardos", prefijo: "GALL", lat: 37.167, lng: -1.939 },
   { provincia: "Almería", pueblo: "Mojácar", prefijo: "MOJC", lat: 37.141, lng: -1.851 },
   { provincia: "Almería", pueblo: "San Isidro", prefijo: "SISI", lat: 36.898, lng: -2.167 },
   { provincia: "Almería", pueblo: "San Juan de los Terreros", prefijo: "SJT", lat: 37.362, lng: -1.662 },
   { provincia: "Almería", pueblo: "Turre", prefijo: "TURR", lat: 37.152, lng: -1.894 },
-  { provincia: "Almería", pueblo: "Vera", prefijo: "VERA", lat: 37.247, lng: -1.868 },
+  { provincia: "Almería", pueblo: "Vera Pueblo", prefijo: "VERA", lat: 37.247, lng: -1.868 },
   { provincia: "Almería", pueblo: "Vera Playa", prefijo: "VPLA", lat: 37.213, lng: -1.815 },
   { provincia: "Murcia", pueblo: "Águilas", prefijo: "AGUI", lat: 37.406, lng: -1.582 },
   { provincia: "Granada", pueblo: "Alfacar", prefijo: "ALFC", lat: 37.236, lng: -3.571 },
   { provincia: "Granada", pueblo: "Beas de Granada", prefijo: "BEAS", lat: 37.218, lng: -3.481 },
   { provincia: "Granada", pueblo: "Canales", prefijo: "CNLS", lat: 37.159, lng: -3.479 },
-  { provincia: "Granada", pueblo: "La Florida", prefijo: "FLOR", lat: 37.180, lng: -3.600 },
+  { provincia: "Granada", pueblo: "El Florio", prefijo: "FLOR", lat: 37.180, lng: -3.600 },
   { provincia: "Granada", pueblo: "Güéjar Sierra", prefijo: "GJS", lat: 37.160, lng: -3.439 },
   { provincia: "Granada", pueblo: "Huétor Santillán", prefijo: "HSAN", lat: 37.214, lng: -3.517 },
   { provincia: "Granada", pueblo: "Ronda", prefijo: "RNDA", lat: 37.176, lng: -3.608 },
-  { provincia: "Granada", pueblo: "San Juan", prefijo: "SANJ", lat: 37.177, lng: -3.599 },
+  { provincia: "Granada", pueblo: "San Jerónimo", prefijo: "SANJ", lat: 37.177, lng: -3.599 },
   { provincia: "Granada", pueblo: "Zaidín", prefijo: "ZAID", lat: 37.157, lng: -3.595 }
 ];
 
@@ -168,11 +168,12 @@ function obtenerProvinciaDePueblo(nombrePueblo) {
 }
 
 function fusionarPueblosEnCatalogo(listaPueblos) {
+  const claveSinEspacios = s => normTexto(s).replace(/\s+/g, "");
   (listaPueblos || []).forEach(item => {
     const nombre = typeof item === "string" ? item : (item && item.pueblo);
     if (!nombre) return;
-    const norm = normTexto(nombre);
-    if (!FTTH_STATE.pueblosCatalogo.some(p => normTexto(p.pueblo) === norm)) {
+    const clave = claveSinEspacios(nombre);
+    if (!FTTH_STATE.pueblosCatalogo.some(p => claveSinEspacios(p.pueblo) === clave)) {
       FTTH_STATE.pueblosCatalogo.push({
         provincia: (item && item.provincia) || "Otros",
         pueblo: nombre,
