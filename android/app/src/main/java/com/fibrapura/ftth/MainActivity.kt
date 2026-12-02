@@ -8,13 +8,17 @@ import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
+import android.util.Base64
 import android.util.LruCache
 import android.util.Size
 import android.view.Gravity
@@ -22,6 +26,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -42,7 +47,15 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -54,6 +67,11 @@ class MainActivity : AppCompatActivity() {
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
     private var pendingActionAfterPerm: (() -> Unit)? = null
+
+    private val ocrExecutor = Executors.newSingleThreadExecutor()
+    private val textRecognizer by lazy {
+        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
 
     data class PhotoItem(
         val id: Long,
@@ -104,6 +122,55 @@ class MainActivity : AppCompatActivity() {
         if (uris.isEmpty()) deliverFiles(null) else deliverFiles(uris.toTypedArray())
     }
 
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun ocrBase64(base64: String, cbId: String) {
+            ocrExecutor.execute {
+                try {
+                    val bytes = Base64.decode(base64, Base64.DEFAULT)
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp == null) {
+                        devolverResultadoOcr(cbId, "")
+                        return@execute
+                    }
+                    val input = InputImage.fromBitmap(bmp, 0)
+                    textRecognizer.process(input)
+                        .addOnSuccessListener { result ->
+                            devolverResultadoOcr(cbId, result.text ?: "")
+                        }
+                        .addOnFailureListener {
+                            devolverResultadoOcr(cbId, "")
+                        }
+                        .addOnCompleteListener {
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                } catch (_: Exception) {
+                    devolverResultadoOcr(cbId, "")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openGallerySingle(vista: String) {
+            runOnUiThread {
+                conPermisos(permisosGaleria()) {
+                    abrirGaleriaNativaGps(isMultiple = false, vistaDirecta = vista)
+                }
+            }
+        }
+    }
+
+    private fun devolverResultadoOcr(cbId: String, rawText: String) {
+        val safeId = JSONObject.quote(cbId)
+        val safeTxt = JSONObject.quote(rawText)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.onAndroidOcrResult && window.onAndroidOcrResult($safeId, $safeTxt);",
+                null
+            )
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +198,8 @@ class MainActivity : AppCompatActivity() {
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
+        webView.addJavascriptInterface(AndroidBridge(), "AndroidFTTH")
 
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -173,24 +242,34 @@ class MainActivity : AppCompatActivity() {
                 when {
                     accept.contains("dxf") -> abrirSelectorSistema(isMultiple, "*/*")
                     isCapture -> conPermisos(arrayOf(Manifest.permission.CAMERA)) { abrirCamaraNativa() }
-                    else -> conPermisos(permisosGaleria()) { abrirGaleriaNativaGps(isMultiple) }
+                    else -> conPermisos(permisosGaleria()) { abrirGaleriaNativaGps(isMultiple, null) }
                 }
                 return true
             }
         }
 
+        // Botón Atrás coordinado directamente con JS (sin bucles)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    moveTaskToBack(true)
+                webView.evaluateJavascript(
+                    "(typeof window.handleAndroidBack==='function'?window.handleAndroidBack():'EXIT')"
+                ) { res ->
+                    val clean = res?.replace("\"", "")?.trim() ?: "EXIT"
+                    if (clean != "HANDLED") {
+                        runOnUiThread { moveTaskToBack(true) }
+                    }
                 }
             }
         })
 
         solicitarPermisosIniciales()
         webView.loadUrl(APP_URL)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        ocrExecutor.shutdownNow()
+        try { textRecognizer.close() } catch (_: Exception) {}
     }
 
     private fun deliverFiles(uris: Array<Uri>?) {
@@ -213,6 +292,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun esAccesoParcialAndroid14(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val full = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+        val partial = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        return !full && partial
+    }
+
     private fun solicitarPermisosIniciales() {
         val todos = mutableListOf(
             Manifest.permission.CAMERA,
@@ -232,7 +318,7 @@ class MainActivity : AppCompatActivity() {
         val faltan = perms.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (faltan.isEmpty()) {
+        if (faltan.isEmpty() || esAccesoParcialAndroid14()) {
             onOk()
         } else {
             pendingActionAfterPerm = onOk
@@ -285,8 +371,100 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    // ==================== GALERÍA NATIVA OSCURA CON GPS ORIGINAL INTACTO ====================
-    private fun abrirGaleriaNativaGps(isMultiple: Boolean) {
+    private fun abrirStreamOriginal(photoId: Long) = try {
+        val baseUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photoId)
+        val origUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try { MediaStore.setRequireOriginal(baseUri) } catch (_: Exception) { baseUri }
+        } else baseUri
+        try {
+            contentResolver.openInputStream(origUri)
+        } catch (_: Exception) {
+            contentResolver.openInputStream(baseUri)
+        }
+    } catch (_: Exception) { null }
+
+    private fun parsearFechaExifMs(raw: String?, fallbackMs: Long): Long {
+        if (raw.isNullOrBlank()) return fallbackMs
+        return try {
+            val sdf = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+            sdf.parse(raw.trim())?.time ?: fallbackMs
+        } catch (_: Exception) { fallbackMs }
+    }
+
+    private fun procesarFotoOriginalParaBridge(item: PhotoItem, vista: String): JSONObject? {
+        val tmpFile = File(cacheDir, "ftth_bridge_${item.id}_${System.currentTimeMillis()}.jpg")
+        try {
+            val input = abrirStreamOriginal(item.id) ?: return null
+            input.use { ins -> tmpFile.outputStream().use { outs -> ins.copyTo(outs) } }
+
+            // 1) Extraer GPS y fecha real EXACTOS del original intacto
+            var lat: Double? = null
+            var lng: Double? = null
+            var dateMs = item.dateMs
+            var orientation = ExifInterface.ORIENTATION_NORMAL
+            try {
+                val exif = ExifInterface(tmpFile.absolutePath)
+                val ll = exif.latLong
+                if (ll != null && ll.size == 2 && (Math.abs(ll[0]) > 0.01 || Math.abs(ll[1]) > 0.01)) {
+                    lat = ll[0]
+                    lng = ll[1]
+                }
+                dateMs = parsearFechaExifMs(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), item.dateMs)
+                orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            } catch (_: Exception) {}
+
+            // 2) Decodificar con muestreo seguro (evita OOM en fotos de 50MP) y rotar si aplica
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)
+            var sample = 1
+            val maxSrc = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSrc / sample > 2200) sample *= 2
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = BitmapFactory.decodeFile(tmpFile.absolutePath, opts) ?: return null
+
+            val rotDeg = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            val maxDim = 1600f
+            val scale = minOf(1f, maxDim / maxOf(bmp.width, bmp.height).toFloat())
+            if (rotDeg != 0f || scale < 0.99f) {
+                val mtx = Matrix().apply {
+                    if (scale < 0.99f) postScale(scale, scale)
+                    if (rotDeg != 0f) postRotate(rotDeg)
+                }
+                val transformed = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, mtx, true)
+                if (transformed != bmp) bmp.recycle()
+                bmp = transformed
+            }
+
+            val baos = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 84, baos)
+            bmp.recycle()
+
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            return JSONObject().apply {
+                put("base64", b64)
+                put("fileName", item.name)
+                put("vista", vista)
+                put("dateMs", dateMs)
+                if (lat != null && lng != null) {
+                    put("lat", lat)
+                    put("lng", lng)
+                }
+            }
+        } catch (_: Exception) {
+            return null
+        } finally {
+            try { tmpFile.delete() } catch (_: Exception) {}
+        }
+    }
+
+    // ==================== GALERÍA NATIVA OSCURA PAGINADA CON GPS INTACTO ====================
+    private fun abrirGaleriaNativaGps(isMultiple: Boolean, vistaDirecta: String?) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var resuelto = false
 
@@ -295,17 +473,18 @@ class MainActivity : AppCompatActivity() {
             override fun sizeOf(key: Long, value: Bitmap): Int = value.byteCount
         }
 
-        val todasFotos = mutableListOf<PhotoItem>()
         val fotosVisibles = mutableListOf<PhotoItem>()
         val seleccionadas = LinkedHashSet<PhotoItem>()
-        var soloCamara = false
+        var soloCamara = true
+        var offsetActual = 0
+        var hayMasFotos = false
+        val pageSize = 120
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#09090b"))
         }
 
-        // Cabecera
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -314,7 +493,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val titleTv = TextView(this).apply {
-            text = if (isMultiple) "📸 Elegir fotos (GPS intacto)" else "📸 Elegir 1 foto (GPS intacto)"
+            text = when {
+                vistaDirecta != null -> "📸 $vistaDirecta (GPS intacto)"
+                isMultiple -> "📸 Elegir fotos (GPS intacto)"
+                else -> "📸 Elegir 1 foto (GPS intacto)"
+            }
             setTextColor(Color.WHITE)
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
@@ -322,7 +505,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val btnFiltro = Button(this).apply {
-            text = "Todas"
+            text = "Cámara"
             textSize = 11.5f
             setTextColor(Color.parseColor("#38bdf8"))
             isAllCaps = false
@@ -341,6 +524,7 @@ class MainActivity : AppCompatActivity() {
             text = "📁"
             textSize = 14f
             setTextColor(Color.WHITE)
+            visibility = if (vistaDirecta == null) View.VISIBLE else View.GONE
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#1c1c24"))
                 cornerRadius = dp(18).toFloat()
@@ -367,17 +551,55 @@ class MainActivity : AppCompatActivity() {
         header.addView(btnCerrar)
         root.addView(header)
 
-        // Mensaje de estado/carga
+        // Banner Android 14+ si el técnico eligió acceso parcial en vez de "Permitir todo"
+        if (esAccesoParcialAndroid14()) {
+            val warnBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.parseColor("#3b2606"))
+                setPadding(dp(12), dp(8), dp(10), dp(8))
+            }
+            val warnTv = TextView(this).apply {
+                text = "⚠️ Acceso parcial a fotos: pueden faltar fotos o GPS."
+                setTextColor(Color.parseColor("#fde68a"))
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val btnPerm = Button(this).apply {
+                text = "Permitir todo"
+                textSize = 11f
+                isAllCaps = false
+                setTextColor(Color.parseColor("#09090b"))
+                setTypeface(null, Typeface.BOLD)
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#fbbf24"))
+                    cornerRadius = dp(10).toFloat()
+                }
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30))
+                setOnClickListener {
+                    try {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", packageName, null)
+                        }
+                        startActivity(intent)
+                    } catch (_: Exception) {}
+                }
+            }
+            warnBar.addView(warnTv)
+            warnBar.addView(btnPerm)
+            root.addView(warnBar)
+        }
+
         val infoTv = TextView(this).apply {
             text = "Cargando fotos..."
             setTextColor(Color.parseColor("#a1a1aa"))
             textSize = 13f
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(20), dp(16), dp(10))
+            setPadding(dp(16), dp(18), dp(16), dp(10))
         }
         root.addView(infoTv)
 
-        // Cuadrícula de fotos
         val cellSize = (resources.displayMetrics.widthPixels - dp(16)) / 3
         val grid = GridView(this).apply {
             numColumns = 3
@@ -389,7 +611,23 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(grid)
 
-        // Botón inferior confirmar (modo múltiple)
+        val btnMas = Button(this).apply {
+            text = "⬇️ Cargar más fotos"
+            textSize = 12.5f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#7dd3fc"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#181822"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#3338bdf8"))
+            }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                setMargins(dp(12), dp(6), dp(12), dp(4))
+            }
+            visibility = View.GONE
+        }
+        root.addView(btnMas)
+
         val btnConfirm = Button(this).apply {
             text = "Selecciona una o más fotos"
             textSize = 14f
@@ -403,7 +641,7 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(14).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50)).apply {
-                setMargins(dp(12), dp(8), dp(12), dp(12))
+                setMargins(dp(12), dp(6), dp(12), dp(12))
             }
             visibility = if (isMultiple) View.VISIBLE else View.GONE
         }
@@ -425,20 +663,26 @@ class MainActivity : AppCompatActivity() {
 
             bgExecutor.execute {
                 limpiarCacheAntigua()
+
+                // Caso 1: Apertura directa por pulsación larga desde AndroidFTTH.openGallerySingle
+                if (vistaDirecta != null && lista.isNotEmpty()) {
+                    val json = procesarFotoOriginalParaBridge(lista[0], vistaDirecta)
+                    runOnUiThread {
+                        bgExecutor.shutdownNow()
+                        if (dialog.isShowing) dialog.dismiss()
+                        if (json != null) {
+                            val safe = JSONObject.quote(json.toString())
+                            webView.evaluateJavascript("window.onAndroidNativePhoto && window.onAndroidNativePhoto($safe);", null)
+                        }
+                    }
+                    return@execute
+                }
+
+                // Caso 2: Selector de paquete / archivo estándar (entrega archivos originales intactos al WebView)
                 val outUris = mutableListOf<Uri>()
                 for (item in lista) {
                     try {
-                        val baseUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, item.id)
-                        val origUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            try { MediaStore.setRequireOriginal(baseUri) } catch (_: Exception) { baseUri }
-                        } else baseUri
-
-                        val input = try {
-                            contentResolver.openInputStream(origUri)
-                        } catch (_: Exception) {
-                            contentResolver.openInputStream(baseUri)
-                        }
-
+                        val input = abrirStreamOriginal(item.id)
                         if (input != null) {
                             val ext = if (item.name.lowercase().endsWith(".png")) ".png" else ".jpg"
                             val outFile = File(cacheDir, "ftth_orig_${item.id}_${System.currentTimeMillis()}$ext")
@@ -530,7 +774,7 @@ class MainActivity : AppCompatActivity() {
                         val bmp = try {
                             val u = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, item.id)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                contentResolver.loadThumbnail(u, Size(260, 260), null)
+                                contentResolver.loadThumbnail(u, Size(240, 240), null)
                             } else {
                                 @Suppress("DEPRECATION")
                                 MediaStore.Images.Thumbnails.getThumbnail(
@@ -553,21 +797,102 @@ class MainActivity : AppCompatActivity() {
 
         grid.adapter = adapter
 
-        fun aplicarFiltro() {
-            fotosVisibles.clear()
-            if (soloCamara) {
-                fotosVisibles.addAll(todasFotos.filter {
-                    val b = it.bucket.lowercase()
-                    b.contains("camera") || b.contains("cámara") || b.contains("dcim")
-                })
-                btnFiltro.text = "Cámara"
+        // Consulta SQL real con paginación (sin tope de 300 fotos)
+        fun cargarPaginaFotos(reiniciar: Boolean) {
+            if (reiniciar) {
+                offsetActual = 0
+                fotosVisibles.clear()
+                adapter.notifyDataSetChanged()
+                infoTv.visibility = View.VISIBLE
+                infoTv.text = "Cargando fotos..."
+                btnMas.visibility = View.GONE
             } else {
-                fotosVisibles.addAll(todasFotos)
-                btnFiltro.text = "Todas"
+                btnMas.isEnabled = false
+                btnMas.text = "Cargando..."
             }
-            infoTv.visibility = if (fotosVisibles.isEmpty()) View.VISIBLE else View.GONE
-            if (fotosVisibles.isEmpty()) infoTv.text = "Sin fotos en esta vista. Prueba «Todas» o 📁."
-            adapter.notifyDataSetChanged()
+
+            val filtroCam = soloCamara
+            val offsetReq = offsetActual
+
+            bgExecutor.execute {
+                val cargadas = mutableListOf<PhotoItem>()
+                var quedanMas = false
+
+                val proj = arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.DATE_TAKEN,
+                    MediaStore.Images.Media.DATE_MODIFIED,
+                    MediaStore.Images.Media.BUCKET_DISPLAY_NAME
+                )
+
+                val selection = if (filtroCam) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? OR LOWER(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME}) LIKE ?"
+                    } else {
+                        "LOWER(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME}) LIKE ? OR LOWER(${MediaStore.Images.Media.BUCKET_DISPLAY_NAME}) LIKE ?"
+                    }
+                } else null
+
+                val selectionArgs = if (filtroCam) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        arrayOf("DCIM/%", "%camera%")
+                    } else {
+                        arrayOf("%camera%", "%dcim%")
+                    }
+                } else null
+
+                try {
+                    contentResolver.query(
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        proj,
+                        selection,
+                        selectionArgs,
+                        "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                    )?.use { cur ->
+                        val idxId = cur.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                        val idxName = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                        val idxTaken = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                        val idxMod = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+                        val idxBucket = cur.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+
+                        if (cur.moveToPosition(offsetReq)) {
+                            var count = 0
+                            do {
+                                if (count >= pageSize) {
+                                    quedanMas = true
+                                    break
+                                }
+                                val id = cur.getLong(idxId)
+                                val name = cur.getString(idxName) ?: "foto.jpg"
+                                val taken = cur.getLong(idxTaken)
+                                val mod = cur.getLong(idxMod)
+                                val bucket = cur.getString(idxBucket) ?: ""
+                                val dateMs = if (taken > 0L) taken else mod * 1000L
+                                cargadas.add(PhotoItem(id, name, dateMs, bucket))
+                                count++
+                            } while (cur.moveToNext())
+                        }
+                    }
+                } catch (_: Exception) {}
+
+                runOnUiThread {
+                    if (resuelto) return@runOnUiThread
+                    fotosVisibles.addAll(cargadas)
+                    offsetActual += cargadas.size
+                    hayMasFotos = quedanMas
+
+                    btnFiltro.text = if (soloCamara) "Cámara" else "Todas"
+                    infoTv.visibility = if (fotosVisibles.isEmpty()) View.VISIBLE else View.GONE
+                    if (fotosVisibles.isEmpty()) {
+                        infoTv.text = "Sin fotos en esta vista. Prueba «Todas»."
+                    }
+                    btnMas.visibility = if (hayMasFotos) View.VISIBLE else View.GONE
+                    btnMas.isEnabled = true
+                    btnMas.text = "⬇️ Cargar más fotos (${fotosVisibles.size} mostradas)"
+                    adapter.notifyDataSetChanged()
+                }
+            }
         }
 
         grid.setOnItemClickListener { _, _, position, _ ->
@@ -585,7 +910,11 @@ class MainActivity : AppCompatActivity() {
 
         btnFiltro.setOnClickListener {
             soloCamara = !soloCamara
-            aplicarFiltro()
+            cargarPaginaFotos(true)
+        }
+
+        btnMas.setOnClickListener {
+            if (hayMasFotos) cargarPaginaFotos(false)
         }
 
         btnOtros.setOnClickListener {
@@ -596,9 +925,7 @@ class MainActivity : AppCompatActivity() {
             abrirSelectorSistema(isMultiple, "image/*")
         }
 
-        btnCerrar.setOnClickListener {
-            dialog.cancel()
-        }
+        btnCerrar.setOnClickListener { dialog.cancel() }
 
         btnConfirm.setOnClickListener {
             if (seleccionadas.isNotEmpty()) entregarSeleccionadas(seleccionadas.toList())
@@ -608,56 +935,12 @@ class MainActivity : AppCompatActivity() {
             if (!resuelto) {
                 resuelto = true
                 bgExecutor.shutdownNow()
-                deliverFiles(null)
+                if (vistaDirecta == null) deliverFiles(null)
             }
         }
 
         dialog.setContentView(root)
         dialog.show()
-
-        // Cargar lista de fotos desde MediaStore en segundo plano
-        bgExecutor.execute {
-            val cargadas = mutableListOf<PhotoItem>()
-            val proj = arrayOf(
-                MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DISPLAY_NAME,
-                MediaStore.Images.Media.DATE_TAKEN,
-                MediaStore.Images.Media.DATE_MODIFIED,
-                MediaStore.Images.Media.BUCKET_DISPLAY_NAME
-            )
-            try {
-                contentResolver.query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    proj,
-                    null,
-                    null,
-                    "${MediaStore.Images.Media.DATE_ADDED} DESC"
-                )?.use { cur ->
-                    val idxId = cur.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                    val idxName = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                    val idxTaken = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-                    val idxMod = cur.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
-                    val idxBucket = cur.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-
-                    var count = 0
-                    while (cur.moveToNext() && count < 300) {
-                        val id = cur.getLong(idxId)
-                        val name = cur.getString(idxName) ?: "foto.jpg"
-                        val taken = cur.getLong(idxTaken)
-                        val mod = cur.getLong(idxMod)
-                        val bucket = cur.getString(idxBucket) ?: ""
-                        val dateMs = if (taken > 0L) taken else mod * 1000L
-                        cargadas.add(PhotoItem(id, name, dateMs, bucket))
-                        count++
-                    }
-                }
-            } catch (_: Exception) {}
-
-            runOnUiThread {
-                todasFotos.clear()
-                todasFotos.addAll(cargadas)
-                aplicarFiltro()
-            }
-        }
+        cargarPaginaFotos(true)
     }
 }
