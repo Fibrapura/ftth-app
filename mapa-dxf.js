@@ -437,7 +437,7 @@ function limpiarTextoMtextDxf(raw) {
 // Capas de base cartográfica / catastro que se ignoran para no colar portales ("1-3", "2-4")
 const CAPAS_IGNORAR_DXF = [
   "CATASTRO", "CALLE", "CALLEJERO", "PORTAL", "PARCELA", "MANZANA",
-  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "FACHADA", "NUMERACION"
+  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "FACHADA", "NUMERACION", "LABELS"
 ];
 
 function esCapaCartograficaIgnorada(layerName) {
@@ -456,7 +456,7 @@ function normalizarCodigoDxfTolerante(raw) {
   let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
       return { tipo: "EMPALME_RD", codigo: `E-${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
@@ -465,7 +465,7 @@ function normalizarCodigoDxfTolerante(raw) {
   m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
-    if (n2 >= 1 && n2 <= 64) {
+    if (n2 >= 1 && n2 <= 99) {
       return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${pad2(n2)}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
     }
   }
@@ -483,7 +483,7 @@ function normalizarCodigoDxfTolerante(raw) {
   m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 64) {
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
       return { tipo: "CTO", codigo: `${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
