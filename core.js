@@ -1,11 +1,12 @@
 // ============================================================================
-// FTTH STUDIO PRO v3 — CORE.JS
-// Red (/exec + credentials:omit), PINs, IndexedDB, EXIF, Compresión, GPS, Zoom
+// FTTH STUDIO PRO v3.1 — CORE.JS
+// Red (/exec + fallback multi-cuenta), PINs, IndexedDB, EXIF, Compresión, GPS
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
 const EXEC_URL_REV = "v3.1";
 
+// Limpia URLs /exec antiguas cacheadas en perfiles viejos de Chrome antes de arrancar
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
   localStorage.removeItem("ftth_script_url");
   localStorage.setItem("ftth_exec_rev", EXEC_URL_REV);
@@ -16,7 +17,6 @@ const PREFIJOS_OFICIALES = [
   "AGUI", "RNDA", "ALFC", "BEAS", "CNLS", "FLOR", "GJS", "HSAN", "SANJ", "ZAID"
 ];
 
-// Catálogo base (se fusiona dinámicamente con carpetas de Drive y pueblos del .DXF)
 const CATALOGO_PUEBLOS_BASE = [
   { provincia: "Almería", pueblo: "Antas", prefijo: "ANTS", lat: 37.245, lng: -1.917 },
   { provincia: "Almería", pueblo: "Campo Hermoso", prefijo: "CAMH", lat: 36.939, lng: -2.133 },
@@ -90,9 +90,7 @@ function vibrarCorto(ms = 28) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
 }
 
-// ==================== REGLAMENTO ESTRICTO DE CÓDIGOS ====================
-// Formatos válidos ÚNICOS (2 dígitos obligatorios por bloque, sin 00):
-// E-XX-XX | E-<PREF>-XX | XX-XX | N-XX
+// ==================== REGLAMENTO ESTRICTO DE CÓDIGOS (HASTA 99-99) ====================
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
@@ -162,14 +160,14 @@ function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
 }
 
 function obtenerPrefijoDePueblo(nombrePueblo) {
-  const target = normTexto(nombrePueblo);
-  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo) === target && p.prefijo);
+  const target = normTexto(nombrePueblo).replace(/\s+/g, "");
+  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target && p.prefijo);
   return found ? found.prefijo : "VPLA";
 }
 
 function obtenerProvinciaDePueblo(nombrePueblo) {
-  const target = normTexto(nombrePueblo);
-  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo) === target);
+  const target = normTexto(nombrePueblo).replace(/\s+/g, "");
+  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target);
   return found && found.provincia ? found.provincia : "Almería";
 }
 
@@ -269,12 +267,32 @@ async function idbLimpiarBlobsHuerfanos(idsActivosSet) {
 }
 
 // ==================== COMUNICACIÓN SEGURA CON CÓDIGO.GS ====================
+function getExecUrl() {
+  return (FTTH_STATE.scriptUrl || DEFAULT_EXEC_URL).trim();
+}
+
+function interpretarRespuestaAppsScript(resp, textBody) {
+  const trimmed = String(textBody || "").trim();
+  if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.includes("accounts.google.com")) {
+    throw new Error("PERMISOS_GAS: Google Apps Script devolvió una pantalla de acceso en vez de JSON. Revisa que esté desplegado como 'Cualquier persona'.");
+  }
+  let data;
+  try {
+    data = JSON.parse(trimmed);
+  } catch (_) {
+    throw new Error(`HTTP ${resp.status}: Respuesta inesperada del servidor (${trimmed.slice(0, 90)})`);
+  }
+  if (data && data.error === "PIN_INVALIDO") {
+    throw new Error("PIN_INVALIDO");
+  }
+  return data;
+}
+
 async function fetchConFallback(urlStr, options) {
   try {
     return await fetch(urlStr, { ...options, credentials: "omit", redirect: "follow" });
   } catch (err1) {
     if (err1 && err1.name === "AbortError") throw err1;
-    // Reintento automático si una extensión o política del perfil bloqueó credentials:"omit"
     return await fetch(urlStr, { ...options, redirect: "follow" });
   }
 }
@@ -371,7 +389,7 @@ async function enviarPinDesbloqueo() {
     let msg = err.message || "Error de conexión.";
     if (msg === "PIN_INVALIDO") msg = "PIN incorrecto.";
     else if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
-      msg = "Sin conexión a internet o URL /exec bloqueada.";
+      msg = "Red/CORS bloqueado por el navegador o extensión (" + msg + ").";
     }
     errEl.textContent = msg;
     errEl.style.display = "block";
@@ -659,7 +677,6 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
     };
   }
 
-  // Fallback por centro aproximado de los pueblos del catálogo (< 8 km)
   let mejor = null;
   FTTH_STATE.pueblosCatalogo.forEach(p => {
     if (typeof p.lat === "number" && typeof p.lng === "number") {
