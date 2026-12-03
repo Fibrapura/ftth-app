@@ -1,12 +1,13 @@
 // ============================================================================
-// FTTH STUDIO PRO v3.1 — APP.JS
-// Captura, OCR (ML Kit nativo + Gemini servidor), Subida/Offline y Listado Excel
+// FTTH STUDIO PRO v3.2 — APP.JS
+// OCR fiable por fotoId, segmentación de paquetes, intercambio de vistas en CTO
 // ============================================================================
 
 const APP_DATA = {
   cards: [],
   activeCardId: null,
   vistaPendienteInput: "Cerrada",
+  proximaFotoEsExtra: false,
   modoCompletar: null,
   ruletaAbiertaCardId: null,
   blobUrls: new Map(),
@@ -335,6 +336,14 @@ function obtenerTarjetaActiva() {
   return APP_DATA.cards[APP_DATA.cards.length - 1] || null;
 }
 
+function buscarFotoEnTarjetas(fotoId) {
+  for (const c of APP_DATA.cards) {
+    const f = c.fotos.find(x => x.id === fotoId);
+    if (f) return { card: c, foto: f };
+  }
+  return null;
+}
+
 function asegurarBlobUrl(blobId, blob) {
   if (APP_DATA.blobUrls.has(blobId)) return APP_DATA.blobUrls.get(blobId);
   if (!blob) return "";
@@ -352,8 +361,10 @@ async function archivosSeleccionados(event, origen) {
 
 async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) {
   mostrarToast(`Procesando ${files.length} foto(s)...`, 1800);
-  const itemsPreparados = [];
+  const esExtra = APP_DATA.proximaFotoEsExtra;
+  APP_DATA.proximaFotoEsExtra = false;
 
+  const itemsPreparados = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const exif = (exifOverrides && exifOverrides[i]) ? exifOverrides[i] : await leerExifFoto(file);
@@ -380,8 +391,9 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     });
   }
 
+  // Ordenar paquete: por hora EXIF si la tienen, si no por nombre (WA0001, WA0002...)
   if (origen === "PAQUETE" && itemsPreparados.length > 1) {
-    const tienenExifReal = itemsPreparados.some(x => x.exif.hasExifDate);
+    const tienenExifReal = itemsPreparados.every(x => x.exif.hasExifDate);
     if (tienenExifReal) {
       itemsPreparados.sort((a, b) => (a.exif.dateMs || 0) - (b.exif.dateMs || 0));
     } else {
@@ -390,13 +402,11 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   }
 
   const fotosParaOcr = [];
-  const esLoteSinExif = origen === "PAQUETE" && itemsPreparados.length > 1 && itemsPreparados.every(x => !x.exif.hasExifDate && x.exif.lat === null);
+  const loteId = origen === "PAQUETE" ? generarUid("lote") : "";
 
   for (let i = 0; i < itemsPreparados.length; i++) {
     const it = itemsPreparados[i];
-    const vistaAsignada = origen === "PAQUETE"
-      ? adivinarVistaInicialPaquete(i)
-      : vistaFija;
+    const vistaAsignada = origen === "PAQUETE" ? adivinarVistaInicialPaquete(i) : vistaFija;
 
     const fotoObj = {
       id: generarUid("f"),
@@ -404,21 +414,26 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       blobId: it.blobId,
       vista: vistaAsignada,
       vistaFijadaManual: origen !== "PAQUETE",
+      esExtraMismaVista: esExtra,
       usarParaPotencia: false,
       lat: it.exif.lat,
       lng: it.exif.lng,
       dateMs: it.exif.dateMs,
+      hasExifDate: Boolean(it.exif.hasExifDate),
       fileName: it.exif.fileName,
+      seqIndex: i,
+      loteId: loteId,
       esBorrosa: it.esBorrosa,
       ocrEstado: "pendiente",
       ocrCodigo: null,
       ocrTipo: null,
       ocrRawDescartado: "",
+      ocrErrorDetalle: "",
       ocrMotor: "",
       ocrBase64Temp: it.ocrBase64
     };
 
-    const cardDestino = elegirOCrearTarjetaParaFoto(fotoObj, origen, esLoteSinExif);
+    const cardDestino = elegirOCrearTarjetaParaFoto(fotoObj, origen);
     cardDestino.fotos.push(fotoObj);
 
     if (fotoObj.lat !== null && fotoObj.lng !== null) {
@@ -438,7 +453,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
 
     APP_DATA.activeCardId = cardDestino.id;
     evaluarCruceDxfDeTarjeta(cardDestino);
-    fotosParaOcr.push({ cardId: cardDestino.id, fotoId: fotoObj.id, origen, esLoteSinExif });
+    fotosParaOcr.push({ fotoId: fotoObj.id, origen, esPaquete: origen === "PAQUETE" });
   }
 
   await guardarSnapshotHistorial();
@@ -452,7 +467,7 @@ function adivinarVistaInicialPaquete(idx) {
   return ciclo[idx % ciclo.length];
 }
 
-function elegirOCrearTarjetaParaFoto(fotoObj, origen, esLoteSinExif) {
+function elegirOCrearTarjetaParaFoto(fotoObj, origen) {
   if (APP_DATA.modoCompletar) {
     const c = APP_DATA.cards.find(x => x.id === APP_DATA.modoCompletar.cardId);
     if (c) return c;
@@ -465,16 +480,10 @@ function elegirOCrearTarjetaParaFoto(fotoObj, origen, esLoteSinExif) {
   }
 
   const actual = obtenerTarjetaActiva();
-
-  if (esLoteSinExif) {
-    if (actual && actual.fotos.length < 4 && !actual.editadoManual) return actual;
-    const nueva = crearTarjetaNueva({});
-    APP_DATA.cards.push(nueva);
-    return nueva;
-  }
-
   const ultFoto = actual.fotos[actual.fotos.length - 1];
+
   if (ultFoto) {
+    // Corte físico por GPS (>25 m)
     if (fotoObj.lat !== null && ultFoto.lat !== null) {
       const dist = distanciaMetros(fotoObj.lat, fotoObj.lng, ultFoto.lat, ultFoto.lng);
       if (dist > 25) {
@@ -483,7 +492,8 @@ function elegirOCrearTarjetaParaFoto(fotoObj, origen, esLoteSinExif) {
         return nueva;
       }
     }
-    if (fotoObj.dateMs && ultFoto.dateMs) {
+    // Corte físico por hora EXIF real (>4 min)
+    if (fotoObj.hasExifDate && ultFoto.hasExifDate && fotoObj.dateMs && ultFoto.dateMs) {
       const diffMin = Math.abs(fotoObj.dateMs - ultFoto.dateMs) / 60000;
       if (diffMin > 4) {
         const nueva = crearTarjetaNueva({ lat: fotoObj.lat, lng: fotoObj.lng });
@@ -541,12 +551,17 @@ async function procesarColaOcr() {
   if (APP_DATA.ocrRunning) return;
   APP_DATA.ocrRunning = true;
   const hint = document.getElementById("ocrStatusHint");
+  const totalInicial = APP_DATA.ocrQueue.length;
+  let procesadas = 0;
+  let primerErrorMostrado = false;
 
   while (APP_DATA.ocrQueue.length > 0) {
     const job = APP_DATA.ocrQueue.shift();
-    const card = APP_DATA.cards.find(c => c.id === job.cardId);
-    const foto = card && card.fotos.find(f => f.id === job.fotoId);
-    if (!card || !foto) continue;
+    procesadas++;
+
+    const found = buscarFotoEnTarjetas(job.fotoId);
+    if (!found) continue;
+    const { card, foto } = found;
 
     let b64 = foto.ocrBase64Temp;
     if (!b64) {
@@ -560,14 +575,17 @@ async function procesarColaOcr() {
 
     const tieneMlKit = Boolean(window.AndroidFTTH && typeof window.AndroidFTTH.ocrBase64 === "function");
     const forzarGemini = Boolean(job.forzarIA);
+    const esPaquete = Boolean(job.esPaquete);
 
-    if (!forzarGemini && tieneMlKit && !job.esLoteSinExif && (foto.vista === "Panorámica" || foto.vista === "Potencia")) {
+    // En fotos individuales de cámara/galería (NO paquetes), no hace falta OCR en Panorámica/Potencia
+    if (!forzarGemini && !esPaquete && (foto.vista === "Panorámica" || foto.vista === "Potencia")) {
       foto.ocrEstado = "sin_codigo";
       continue;
     }
 
     foto.ocrEstado = "leyendo";
-    if (hint) hint.textContent = `Leyendo (${APP_DATA.ocrQueue.length + 1})...`;
+    foto.ocrErrorDetalle = "";
+    if (hint) hint.textContent = `⏳ OCR ${procesadas}/${Math.max(totalInicial, procesadas + APP_DATA.ocrQueue.length)}...`;
     renderTarjetas();
 
     let infoDetectada = null;
@@ -575,7 +593,8 @@ async function procesarColaOcr() {
     let rawDescartado = "";
     let motorUsado = "";
 
-    if (tieneMlKit && !forzarGemini && !job.esLoteSinExif) {
+    // NIVEL 1: Google ML Kit nativo offline (en APK)
+    if (tieneMlKit && !forzarGemini) {
       const textoMl = await llamarMlKitNativo(b64);
       if (textoMl) {
         const norm = normalizarCodigoStrict(textoMl);
@@ -586,41 +605,54 @@ async function procesarColaOcr() {
       }
     }
 
+    // NIVEL 2: Gemini en servidor
+    // Entra siempre en PC, en paquetes (para leer rotulador + identificar vistas), al pulsar ✨ IA, o si ML Kit falla en Cerrada
     const debeLlamarGemini =
-      !infoDetectada &&
       navigator.onLine &&
       FTTH_STATE.pin &&
-      (forzarGemini || !tieneMlKit || job.esLoteSinExif || foto.vista === "Cerrada");
+      (forzarGemini || esPaquete || !tieneMlKit || (!infoDetectada && foto.vista === "Cerrada"));
 
-    if (debeLlamarGemini) {
+    if (debeLlamarGemini && (!infoDetectada || esPaquete || forzarGemini)) {
       let intentos = 0;
       while (intentos < 2) {
         intentos++;
         try {
-          const res = await apiPost({ action: "ocrDigitos", base64: b64 }, 25000);
+          const res = await apiPost({ action: "ocrDigitos", base64: b64 }, 30000);
           if (res && res.ok) {
-            if (res.info) infoDetectada = res.info;
+            if (!infoDetectada && res.info) infoDetectada = res.info;
             if (res.vista) vistaDetectada = res.vista;
-            if (res.rawDescartado) rawDescartado = res.rawDescartado;
-            motorUsado = "Gemini";
+            if (!infoDetectada && res.rawDescartado) rawDescartado = res.rawDescartado;
+            motorUsado = infoDetectada && motorUsado === "ML Kit" ? "ML Kit + Gemini" : "Gemini";
             break;
           } else if (res && res.rateLimit && intentos === 1) {
-            await new Promise(r => setTimeout(r, 3200));
+            if (hint) hint.textContent = "⏳ Pausa límite API...";
+            await new Promise(r => setTimeout(r, 3500));
             continue;
           } else {
             foto.ocrEstado = "error";
+            foto.ocrErrorDetalle = (res && (res.errorDetalle || res.error)) || "Error desconocido de Gemini";
+            if (!primerErrorMostrado) {
+              primerErrorMostrado = true;
+              mostrarToast("Error OCR: " + foto.ocrErrorDetalle, 5000);
+            }
             break;
           }
-        } catch (_) {
+        } catch (err) {
           foto.ocrEstado = "error";
+          foto.ocrErrorDetalle = err.message || "Error de red";
+          if (!primerErrorMostrado) {
+            primerErrorMostrado = true;
+            mostrarToast("Error red OCR: " + foto.ocrErrorDetalle, 5000);
+          }
           break;
         }
       }
       if (APP_DATA.ocrQueue.length > 0) {
-        await new Promise(r => setTimeout(r, 450));
+        await new Promise(r => setTimeout(r, 350));
       }
     }
 
+    // Aplicar vista real detectada por Gemini si el usuario no la eligió manualmente
     if (vistaDetectada && (!foto.vistaFijadaManual || forzarGemini)) {
       foto.vista = vistaDetectada;
     }
@@ -631,28 +663,166 @@ async function procesarColaOcr() {
       foto.ocrTipo = infoDetectada.tipo;
       foto.ocrMotor = motorUsado;
       foto.ocrRawDescartado = "";
-
-      aplicarResultadoOcrATarjeta(card, foto, infoDetectada, job.esLoteSinExif);
     } else if (rawDescartado) {
       foto.ocrEstado = "descartado";
       foto.ocrRawDescartado = rawDescartado;
       foto.ocrMotor = motorUsado;
-      evaluarCruceDxfDeTarjeta(card);
     } else if (foto.ocrEstado !== "error") {
       foto.ocrEstado = "sin_codigo";
-      evaluarCruceDxfDeTarjeta(card);
     }
 
     delete foto.ocrBase64Temp;
-    fusionarTarjetasDuplicadas();
-    await guardarSesionYRender();
+
+    // En fotos individuales (no paquete grande) actualizamos la tarjeta inmediatamente
+    if (!esPaquete) {
+      recalcularIdentidadYAlertasTarjeta(card);
+    }
+    renderTarjetas();
   }
 
+  // FASE FINAL POST-OCR: segmentar tarjetas mixtas, agrupar huérfanas, fusionar duplicadas y limpiar vistas
+  segmentarTarjetasMixtasPostOcr();
   reagruparFotosHuerfanasPorCercania();
   fusionarTarjetasDuplicadas();
+  APP_DATA.cards.forEach(c => {
+    recalcularIdentidadYAlertasTarjeta(c);
+    evitarVistasDuplicadasEnCto(c);
+  });
+
   await guardarSesionYRender();
   APP_DATA.ocrRunning = false;
   if (hint) hint.textContent = "OCR listo";
+}
+
+// ==================== SEGMENTACIÓN INTELIGENTE Y CONSOLIDACIÓN POST-OCR ====================
+function segmentarTarjetasMixtasPostOcr() {
+  const nuevasTarjetasGlobales = [];
+
+  for (let i = 0; i < APP_DATA.cards.length; i++) {
+    const card = APP_DATA.cards[i];
+    if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
+      nuevasTarjetasGlobales.push(card);
+      continue;
+    }
+
+    // Ver cuántos códigos OCR distintos hay dentro de esta tarjeta
+    const codigosDistintos = Array.from(new Set(card.fotos.map(f => f.ocrCodigo).filter(Boolean)));
+    if (codigosDistintos.length <= 1) {
+      nuevasTarjetasGlobales.push(card);
+      continue;
+    }
+
+    // Mantener orden original (EXIF o secuencia de archivo)
+    const fotos = [...card.fotos];
+    const anclas = [];
+    fotos.forEach((f, idx) => {
+      if (f.ocrCodigo) anclas.push({ idx, codigo: f.ocrCodigo, foto: f });
+    });
+
+    // Asignar cada foto sin código (Potencia / Panorámica / Abierta sin texto) a su ancla más probable
+    const gruposPorCodigo = new Map();
+    const asegurarGrupo = cod => {
+      if (!gruposPorCodigo.has(cod)) gruposPorCodigo.set(cod, []);
+      return gruposPorCodigo.get(cod);
+    };
+
+    fotos.forEach((f, idx) => {
+      if (f.ocrCodigo) {
+        asegurarGrupo(f.ocrCodigo).push(f);
+        return;
+      }
+
+      // 1) Si tiene GPS, buscar el ancla más cercana en metros (<= 30 m)
+      if (f.lat !== null && f.lng !== null) {
+        let mejorAncla = null;
+        let mejorDist = Infinity;
+        for (const a of anclas) {
+          if (a.foto.lat !== null && a.foto.lng !== null) {
+            const d = distanciaMetros(f.lat, f.lng, a.foto.lat, a.foto.lng);
+            if (d <= 30 && d < mejorDist) {
+              mejorDist = d;
+              mejorAncla = a;
+            }
+          }
+        }
+        if (mejorAncla) {
+          asegurarGrupo(mejorAncla.codigo).push(f);
+          return;
+        }
+      }
+
+      // 2) Si tiene hora EXIF real, buscar el ancla más cercana en tiempo (<= 4 min)
+      if (f.hasExifDate && f.dateMs) {
+        let mejorAncla = null;
+        let mejorDiff = Infinity;
+        for (const a of anclas) {
+          if (a.foto.hasExifDate && a.foto.dateMs) {
+            const diff = Math.abs(f.dateMs - a.foto.dateMs);
+            if (diff <= 4 * 60000 && diff < mejorDiff) {
+              mejorDiff = diff;
+              mejorAncla = a;
+            }
+          }
+        }
+        if (mejorAncla) {
+          asegurarGrupo(mejorAncla.codigo).push(f);
+          return;
+        }
+      }
+
+      // 3) Secuencia (lotes WhatsApp): buscar ancla anterior y siguiente
+      let prevAncla = null;
+      let nextAncla = null;
+      for (const a of anclas) {
+        if (a.idx < idx) prevAncla = a;
+        if (a.idx > idx && !nextAncla) nextAncla = a;
+      }
+
+      if (prevAncla && !nextAncla) {
+        asegurarGrupo(prevAncla.codigo).push(f);
+      } else if (!prevAncla && nextAncla) {
+        asegurarGrupo(nextAncla.codigo).push(f);
+      } else if (prevAncla && nextAncla) {
+        const grupoPrev = asegurarGrupo(prevAncla.codigo);
+        const prevYaTieneEstaVista = grupoPrev.some(x => x.vista === f.vista);
+        // Si el grupo anterior ya tiene esta vista (ej. ya tenía Abierta) y viene una caja nueva justo después, adjuntar a la siguiente
+        if (prevYaTieneEstaVista) {
+          asegurarGrupo(nextAncla.codigo).push(f);
+        } else {
+          grupoPrev.push(f);
+        }
+      }
+    });
+
+    // Crear 1 tarjeta limpia por cada código detectado
+    let primera = true;
+    gruposPorCodigo.forEach((fotosGrupo, cod) => {
+      const info = normalizarCodigoStrict(cod);
+      const fotoConGps = fotosGrupo.find(x => x.lat !== null && x.lng !== null);
+      const nueva = crearTarjetaNueva({
+        tipo: info ? info.tipo : card.tipo,
+        numNodo: info ? info.numNodo : card.numNodo,
+        numCaja: info ? info.numCaja : card.numCaja,
+        prefijoRA: info ? info.prefijo : card.prefijoRA,
+        codigo: info ? info.codigo : cod,
+        pueblo: card.pueblo,
+        provincia: card.provincia,
+        lat: fotoConGps ? fotoConGps.lat : card.lat,
+        lng: fotoConGps ? fotoConGps.lng : card.lng
+      });
+      nueva.fotos = fotosGrupo;
+      if (primera) {
+        nueva.id = card.id;
+        primera = false;
+      }
+      nuevasTarjetasGlobales.push(nueva);
+    });
+  }
+
+  APP_DATA.cards = nuevasTarjetasGlobales.filter(c => c && c.fotos.length > 0);
+  if (APP_DATA.cards.length > 0 && !APP_DATA.cards.some(c => c.id === APP_DATA.activeCardId)) {
+    APP_DATA.activeCardId = APP_DATA.cards[APP_DATA.cards.length - 1].id;
+  }
 }
 
 function tieneIdentidadConfirmada(card) {
@@ -695,7 +865,6 @@ function fusionarTarjetasDuplicadas() {
       base.fotos.push(...otra.fotos);
       if (APP_DATA.activeCardId === otra.id) APP_DATA.activeCardId = base.id;
       APP_DATA.cards.splice(j, 1);
-      recalcularIdentidadYAlertasTarjeta(base);
     }
   }
 }
@@ -716,9 +885,9 @@ function reagruparFotosHuerfanasPorCercania() {
       for (const dest of confirmadas) {
         if (dest.id === card.id) continue;
         for (const df of dest.fotos) {
-          const okTiempo = f.dateMs && df.dateMs && Math.abs(f.dateMs - df.dateMs) <= 4 * 60000;
+          const okTiempo = f.hasExifDate && df.hasExifDate && f.dateMs && df.dateMs && Math.abs(f.dateMs - df.dateMs) <= 4 * 60000;
           const okGps = f.lat !== null && df.lat !== null && distanciaMetros(f.lat, f.lng, df.lat, df.lng) <= 25;
-          if (okTiempo && okGps) {
+          if (okGps && (okTiempo || !f.hasExifDate)) {
             const d = distanciaMetros(f.lat, f.lng, df.lat, df.lng);
             if (d < mejorDist) {
               mejorDist = d;
@@ -730,7 +899,6 @@ function reagruparFotosHuerfanasPorCercania() {
 
       if (mejorDestino) {
         mejorDestino.fotos.push(f);
-        recalcularIdentidadYAlertasTarjeta(mejorDestino);
       } else {
         restantes.push(f);
       }
@@ -743,41 +911,26 @@ function reagruparFotosHuerfanasPorCercania() {
   }
 }
 
-function aplicarResultadoOcrATarjeta(card, foto, info, esLoteSinExif) {
-  const codCerradaCard = obtenerCodigoPorVista(card, "Cerrada");
-  const codigoBaseCard = codCerradaCard || card.fotos.find(f => f.id !== foto.id && f.ocrCodigo)?.ocrCodigo || null;
+// Evita que queden vistas repetidas accidentalmente en una CTO tras agrupar un paquete
+function evitarVistasDuplicadasEnCto(card) {
+  if (!card || card.tipo !== "CTO" || card.fotos.length <= 1) return;
+  const ordenVistas = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
+  const usadas = new Set();
 
-  if (!card.bloqueadaCompletar && codigoBaseCard && codigoBaseCard !== info.codigo && card.fotos.length > 1) {
-    const debeSeparar = esLoteSinExif || foto.vista === "Cerrada" || !card.fotos.some(f => f.id !== foto.id && f.vista === "Cerrada");
-    if (debeSeparar && !(foto.vista === "Abierta" && codCerradaCard && !esLoteSinExif)) {
-      let destino = APP_DATA.cards.find(c => c.id !== card.id && c.codigo === info.codigo);
-      if (!destino) {
-        destino = crearTarjetaNueva({
-          tipo: info.tipo,
-          numNodo: info.numNodo,
-          numCaja: info.numCaja,
-          prefijoRA: info.prefijo,
-          codigo: info.codigo,
-          pueblo: card.pueblo,
-          provincia: card.provincia,
-          lat: foto.lat,
-          lng: foto.lng
-        });
-        APP_DATA.cards.push(destino);
+  // Primero marcar las que fueron elegidas a mano o detectadas con seguridad
+  card.fotos.forEach(f => {
+    if (f.esExtraMismaVista) return;
+    if (!usadas.has(f.vista)) {
+      usadas.add(f.vista);
+    } else if (!f.vistaFijadaManual) {
+      const libre = ordenVistas.find(v => !usadas.has(v));
+      if (libre) {
+        f.vista = libre;
+        if (libre !== "Abierta" && libre !== "Cerrada") f.usarParaPotencia = false;
+        usadas.add(libre);
       }
-      card.fotos = card.fotos.filter(f => f.id !== foto.id);
-      destino.fotos.push(foto);
-      if (card.fotos.length === 0) {
-        APP_DATA.cards = APP_DATA.cards.filter(c => c.id !== card.id);
-      } else {
-        recalcularIdentidadYAlertasTarjeta(card);
-      }
-      recalcularIdentidadYAlertasTarjeta(destino);
-      return;
     }
-  }
-
-  recalcularIdentidadYAlertasTarjeta(card);
+  });
 }
 
 function obtenerCodigoPorVista(card, vistaObjetivo) {
@@ -885,11 +1038,10 @@ function leerTarjetaConIA(cardId) {
   }
   card.editadoManual = false;
   const jobs = card.fotos.map(f => ({
-    cardId: card.id,
     fotoId: f.id,
     origen: "MANUAL_IA",
     forzarIA: true,
-    esLoteSinExif: false
+    esPaquete: card.fotos.length > 1
   }));
   encolarFotosParaOcr(jobs);
   mostrarToast(`Analizando ${card.fotos.length} foto(s) con Gemini IA...`);
@@ -1041,9 +1193,10 @@ function renderTarjetas() {
       } else if (f.ocrEstado === "ok" && f.ocrCodigo) {
         badgeOcr = `<span class="ocr-badge">${escapeHtml(f.ocrCodigo)}</span>`;
       } else if (f.ocrEstado === "descartado") {
-        badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); mostrarToast('Descartado: ${escapeHtml(f.ocrRawDescartado)}')">⚠️ Inválido</span>`;
+        badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); mostrarToast('Descartado: ${escapeHtml(f.ocrRawDescartado)}', 4000)">⚠️ Inválido</span>`;
       } else if (f.ocrEstado === "error") {
-        badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); leerTarjetaConIA('${card.id}')">⚠️ Reintentar</span>`;
+        const errMsg = escapeHtml(f.ocrErrorDetalle || "Error leyendo con IA");
+        badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); mostrarToast('${errMsg}', 5000)">⚠️ Error OCR</span>`;
       }
 
       const badgeBlur = f.esBorrosa ? `<span class="blur-badge">⚠️ Borrosa</span>` : "";
@@ -1103,10 +1256,27 @@ function evaluarProgresoLocalTarjeta(card) {
   return { ok: false, texto: "Mínimo: Abierta + (Cerrada o Panor.)" };
 }
 
+// Cambio de vista con INTERCAMBIO AUTOMÁTICO en CTOs para evitar vistas duplicadas (ej. dos Cerrada)
 function cambiarVistaFotoChip(cardId, fotoId, nuevaVista) {
   const card = APP_DATA.cards.find(c => c.id === cardId);
   const foto = card && card.fotos.find(f => f.id === fotoId);
   if (!card || !foto) return;
+
+  const vistaAnterior = foto.vista;
+  if (vistaAnterior === nuevaVista) return;
+
+  if (card.tipo === "CTO" && !foto.esExtraMismaVista) {
+    const otraConMismaVista = card.fotos.find(
+      f => f.id !== foto.id && f.vista === nuevaVista && !f.esExtraMismaVista
+    );
+    if (otraConMismaVista) {
+      otraConMismaVista.vista = vistaAnterior;
+      otraConMismaVista.vistaFijadaManual = true;
+      if (vistaAnterior !== "Abierta" && vistaAnterior !== "Cerrada") {
+        otraConMismaVista.usarParaPotencia = false;
+      }
+    }
+  }
 
   foto.vista = nuevaVista;
   foto.vistaFijadaManual = true;
@@ -1246,6 +1416,7 @@ function anadirOtraFotoMismaVista(cardId, vista) {
   cerrarFlotantes();
   APP_DATA.activeCardId = cardId;
   APP_DATA.vistaPendienteInput = vista;
+  APP_DATA.proximaFotoEsExtra = true;
   document.getElementById("camInput")?.click();
 }
 
@@ -1369,7 +1540,7 @@ function inicializarScrollRuletaCabecera(cardId) {
     card.editadoManual = true;
     card.codigo = construirCodigoElemento(card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
     evaluarCruceDxfDeTarjeta(card);
-    actualizarTituloTarjetaEnDom(card);
+    renderTarjetas();
     guardarSesionLocal();
   });
 
@@ -1380,7 +1551,7 @@ function inicializarScrollRuletaCabecera(cardId) {
     card.editadoManual = true;
     card.codigo = construirCodigoElemento(card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
     evaluarCruceDxfDeTarjeta(card);
-    actualizarTituloTarjetaEnDom(card);
+    renderTarjetas();
     guardarSesionLocal();
   });
 }
@@ -1390,10 +1561,6 @@ function seleccionarItemRuleta(cardId, drumId, val) {
   if (!drum) return;
   const item = drum.querySelector(`.wheel-item[data-val="${val}"]`);
   if (item) drum.scrollTo({ top: item.offsetTop - 32, behavior: "smooth" });
-}
-
-function actualizarTituloTarjetaEnDom() {
-  renderTarjetas();
 }
 
 // ==================== SELECCIÓN DE PUEBLOS ====================
