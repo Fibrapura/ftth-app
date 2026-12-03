@@ -1,6 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v3.2 — APP.JS
-// OCR fiable por fotoId, segmentación de paquetes, intercambio de vistas en CTO
+// FTTH STUDIO PRO v3.3 — APP.JS
+// Motor limpio: Sin asignar (nunca 01-01 falso), renombrado OCR en vivo,
+// consolidación única post-OCR e intercambio automático de vistas en CTOs
 // ============================================================================
 
 const APP_DATA = {
@@ -301,7 +302,8 @@ function crearTarjetaNueva(opts = {}) {
   const pueblo = opts.pueblo || "";
   const provincia = opts.provincia || (pueblo ? obtenerProvinciaDePueblo(pueblo) : "");
   const prefijoRA = opts.prefijoRA || obtenerPrefijoDePueblo(pueblo);
-  const codigo = opts.codigo || construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA);
+  // NUNCA inventar "01-01": si no viene código confirmado, nace vacía ("Sin asignar")
+  const codigo = opts.codigo ? String(opts.codigo).trim() : "";
 
   return {
     id: generarUid("card"),
@@ -391,18 +393,22 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     });
   }
 
-  // Ordenar paquete: por hora EXIF si la tienen, si no por nombre (WA0001, WA0002...)
+  // Ordenar paquete: por fecha EXIF real si la traen, si no por nombre (WA0001...)
   if (origen === "PAQUETE" && itemsPreparados.length > 1) {
-    const tienenExifReal = itemsPreparados.every(x => x.exif.hasExifDate);
+    const tienenExifReal = itemsPreparados.some(x => x.exif.hasExifDate);
     if (tienenExifReal) {
-      itemsPreparados.sort((a, b) => (a.exif.dateMs || 0) - (b.exif.dateMs || 0));
+      itemsPreparados.sort((a, b) => {
+        if (a.exif.hasExifDate && b.exif.hasExifDate) return (a.exif.dateMs || 0) - (b.exif.dateMs || 0);
+        if (a.exif.hasExifDate) return -1;
+        if (b.exif.hasExifDate) return 1;
+        return (a.exif.fileName || "").localeCompare(b.exif.fileName || "", undefined, { numeric: true });
+      });
     } else {
       itemsPreparados.sort((a, b) => (a.exif.fileName || "").localeCompare(b.exif.fileName || "", undefined, { numeric: true }));
     }
   }
 
   const fotosParaOcr = [];
-  const loteId = origen === "PAQUETE" ? generarUid("lote") : "";
 
   for (let i = 0; i < itemsPreparados.length; i++) {
     const it = itemsPreparados[i];
@@ -421,8 +427,6 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       dateMs: it.exif.dateMs,
       hasExifDate: Boolean(it.exif.hasExifDate),
       fileName: it.exif.fileName,
-      seqIndex: i,
-      loteId: loteId,
       esBorrosa: it.esBorrosa,
       ocrEstado: "pendiente",
       ocrCodigo: null,
@@ -433,7 +437,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       ocrBase64Temp: it.ocrBase64
     };
 
-    const cardDestino = elegirOCrearTarjetaParaFoto(fotoObj, origen);
+    const cardDestino = elegirOCrearTarjetaParaFoto(fotoObj);
     cardDestino.fotos.push(fotoObj);
 
     if (fotoObj.lat !== null && fotoObj.lng !== null) {
@@ -467,7 +471,8 @@ function adivinarVistaInicialPaquete(idx) {
   return ciclo[idx % ciclo.length];
 }
 
-function elegirOCrearTarjetaParaFoto(fotoObj, origen) {
+// Regla única de entrada física: mismo lugar (<=25 m) y misma franja (<=4 min)
+function elegirOCrearTarjetaParaFoto(fotoObj) {
   if (APP_DATA.modoCompletar) {
     const c = APP_DATA.cards.find(x => x.id === APP_DATA.modoCompletar.cardId);
     if (c) return c;
@@ -479,31 +484,33 @@ function elegirOCrearTarjetaParaFoto(fotoObj, origen) {
     return nueva;
   }
 
+  // Si la foto trae GPS o fecha EXIF, comprobar primero si encaja con la tarjeta activa
   const actual = obtenerTarjetaActiva();
-  const ultFoto = actual.fotos[actual.fotos.length - 1];
-
-  if (ultFoto) {
-    // Corte físico por GPS (>25 m)
-    if (fotoObj.lat !== null && ultFoto.lat !== null) {
-      const dist = distanciaMetros(fotoObj.lat, fotoObj.lng, ultFoto.lat, ultFoto.lng);
-      if (dist > 25) {
-        const nueva = crearTarjetaNueva({ lat: fotoObj.lat, lng: fotoObj.lng });
-        APP_DATA.cards.push(nueva);
-        return nueva;
-      }
+  const encajaConTarjeta = (card) => {
+    const ref = card.fotos[card.fotos.length - 1];
+    if (!ref) return true;
+    if (fotoObj.lat !== null && ref.lat !== null) {
+      if (distanciaMetros(fotoObj.lat, fotoObj.lng, ref.lat, ref.lng) > 25) return false;
     }
-    // Corte físico por hora EXIF real (>4 min)
-    if (fotoObj.hasExifDate && ultFoto.hasExifDate && fotoObj.dateMs && ultFoto.dateMs) {
-      const diffMin = Math.abs(fotoObj.dateMs - ultFoto.dateMs) / 60000;
-      if (diffMin > 4) {
-        const nueva = crearTarjetaNueva({ lat: fotoObj.lat, lng: fotoObj.lng });
-        APP_DATA.cards.push(nueva);
-        return nueva;
-      }
+    if (fotoObj.hasExifDate && ref.hasExifDate && fotoObj.dateMs && ref.dateMs) {
+      if (Math.abs(fotoObj.dateMs - ref.dateMs) > 4 * 60000) return false;
+    }
+    return true;
+  };
+
+  if (actual && encajaConTarjeta(actual)) return actual;
+
+  // Buscar si encaja con alguna otra tarjeta ya abierta (ej. si volviste a una caja o fotos desordenadas)
+  if (fotoObj.lat !== null || fotoObj.hasExifDate) {
+    for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
+      const c = APP_DATA.cards[i];
+      if (!c.separadaManual && encajaConTarjeta(c)) return c;
     }
   }
 
-  return actual;
+  const nueva = crearTarjetaNueva({ lat: fotoObj.lat, lng: fotoObj.lng });
+  APP_DATA.cards.push(nueva);
+  return nueva;
 }
 
 // ==================== MOTOR OCR HÍBRIDO (ML KIT NATIVO + GEMINI SERVIDOR) ====================
@@ -577,7 +584,7 @@ async function procesarColaOcr() {
     const forzarGemini = Boolean(job.forzarIA);
     const esPaquete = Boolean(job.esPaquete);
 
-    // En fotos individuales de cámara/galería (NO paquetes), no hace falta OCR en Panorámica/Potencia
+    // En fotos individuales (cámara/galería de 1 vista), no hace falta leer Panorámica ni Potencia
     if (!forzarGemini && !esPaquete && (foto.vista === "Panorámica" || foto.vista === "Potencia")) {
       foto.ocrEstado = "sin_codigo";
       continue;
@@ -593,7 +600,7 @@ async function procesarColaOcr() {
     let rawDescartado = "";
     let motorUsado = "";
 
-    // NIVEL 1: Google ML Kit nativo offline (en APK)
+    // NIVEL 1: Google ML Kit nativo offline (APK)
     if (tieneMlKit && !forzarGemini) {
       const textoMl = await llamarMlKitNativo(b64);
       if (textoMl) {
@@ -605,8 +612,7 @@ async function procesarColaOcr() {
       }
     }
 
-    // NIVEL 2: Gemini en servidor
-    // Entra siempre en PC, en paquetes (para leer rotulador + identificar vistas), al pulsar ✨ IA, o si ML Kit falla en Cerrada
+    // NIVEL 2: Gemini en servidor (PC, paquetes, botón ✨ IA, o si ML Kit falló en Cerrada)
     const debeLlamarGemini =
       navigator.onLine &&
       FTTH_STATE.pin &&
@@ -652,7 +658,6 @@ async function procesarColaOcr() {
       }
     }
 
-    // Aplicar vista real detectada por Gemini si el usuario no la eligió manualmente
     if (vistaDetectada && (!foto.vistaFijadaManual || forzarGemini)) {
       foto.vista = vistaDetectada;
     }
@@ -673,132 +678,95 @@ async function procesarColaOcr() {
 
     delete foto.ocrBase64Temp;
 
-    // En fotos individuales (no paquete grande) actualizamos la tarjeta inmediatamente
-    if (!esPaquete) {
-      recalcularIdentidadYAlertasTarjeta(card);
-    }
+    // ACTUALIZACIÓN EN VIVO: nombra la tarjeta inmediatamente en cuanto lee cada foto
+    recalcularIdentidadYAlertasTarjeta(card);
     renderTarjetas();
   }
 
-  // FASE FINAL POST-OCR: segmentar tarjetas mixtas, agrupar huérfanas, fusionar duplicadas y limpiar vistas
-  segmentarTarjetasMixtasPostOcr();
-  reagruparFotosHuerfanasPorCercania();
-  fusionarTarjetasDuplicadas();
-  APP_DATA.cards.forEach(c => {
-    recalcularIdentidadYAlertasTarjeta(c);
-    evitarVistasDuplicadasEnCto(c);
-  });
+  // CONSOLIDACIÓN FINAL ÚNICA Y ORDENADA
+  consolidarTarjetasTrasOcr();
 
   await guardarSesionYRender();
   APP_DATA.ocrRunning = false;
   if (hint) hint.textContent = "OCR listo";
 }
 
-// ==================== SEGMENTACIÓN INTELIGENTE Y CONSOLIDACIÓN POST-OCR ====================
-function segmentarTarjetasMixtasPostOcr() {
-  const nuevasTarjetasGlobales = [];
+// ==================== CONSOLIDACIÓN ÚNICA POST-OCR (3 PASOS EN ORDEN) ====================
+function consolidarTarjetasTrasOcr() {
+  // PASO 1: Asegurar identidad real de todas las tarjetas antes de mover o fusionar nada
+  APP_DATA.cards.forEach(c => recalcularIdentidadYAlertasTarjeta(c));
 
-  for (let i = 0; i < APP_DATA.cards.length; i++) {
-    const card = APP_DATA.cards[i];
+  // PASO 2: Partir cualquier tarjeta donde hayan caído 2 o más códigos OCR distintos (portales pegados o lote WhatsApp)
+  const trasSeparar = [];
+  for (const card of APP_DATA.cards) {
     if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
-      nuevasTarjetasGlobales.push(card);
+      if (card) trasSeparar.push(card);
       continue;
     }
 
-    // Ver cuántos códigos OCR distintos hay dentro de esta tarjeta
-    const codigosDistintos = Array.from(new Set(card.fotos.map(f => f.ocrCodigo).filter(Boolean)));
-    if (codigosDistintos.length <= 1) {
-      nuevasTarjetasGlobales.push(card);
+    const codigosUnicos = Array.from(new Set(card.fotos.map(f => f.ocrCodigo).filter(Boolean)));
+    if (codigosUnicos.length <= 1) {
+      trasSeparar.push(card);
       continue;
     }
 
-    // Mantener orden original (EXIF o secuencia de archivo)
-    const fotos = [...card.fotos];
     const anclas = [];
-    fotos.forEach((f, idx) => {
+    card.fotos.forEach((f, idx) => {
       if (f.ocrCodigo) anclas.push({ idx, codigo: f.ocrCodigo, foto: f });
     });
 
-    // Asignar cada foto sin código (Potencia / Panorámica / Abierta sin texto) a su ancla más probable
-    const gruposPorCodigo = new Map();
-    const asegurarGrupo = cod => {
-      if (!gruposPorCodigo.has(cod)) gruposPorCodigo.set(cod, []);
-      return gruposPorCodigo.get(cod);
+    const grupos = new Map();
+    const getGrupo = cod => {
+      if (!grupos.has(cod)) grupos.set(cod, []);
+      return grupos.get(cod);
     };
 
-    fotos.forEach((f, idx) => {
+    card.fotos.forEach((f, idx) => {
       if (f.ocrCodigo) {
-        asegurarGrupo(f.ocrCodigo).push(f);
+        getGrupo(f.ocrCodigo).push(f);
         return;
       }
-
-      // 1) Si tiene GPS, buscar el ancla más cercana en metros (<= 30 m)
+      // 2.1 Por GPS (<= 30 m)
       if (f.lat !== null && f.lng !== null) {
-        let mejorAncla = null;
-        let mejorDist = Infinity;
+        let mejor = null, mejorD = Infinity;
         for (const a of anclas) {
           if (a.foto.lat !== null && a.foto.lng !== null) {
             const d = distanciaMetros(f.lat, f.lng, a.foto.lat, a.foto.lng);
-            if (d <= 30 && d < mejorDist) {
-              mejorDist = d;
-              mejorAncla = a;
-            }
+            if (d <= 30 && d < mejorD) { mejorD = d; mejor = a; }
           }
         }
-        if (mejorAncla) {
-          asegurarGrupo(mejorAncla.codigo).push(f);
-          return;
-        }
+        if (mejor) { getGrupo(mejor.codigo).push(f); return; }
       }
-
-      // 2) Si tiene hora EXIF real, buscar el ancla más cercana en tiempo (<= 4 min)
+      // 2.2 Por hora EXIF real (<= 4 min)
       if (f.hasExifDate && f.dateMs) {
-        let mejorAncla = null;
-        let mejorDiff = Infinity;
+        let mejor = null, mejorT = Infinity;
         for (const a of anclas) {
           if (a.foto.hasExifDate && a.foto.dateMs) {
             const diff = Math.abs(f.dateMs - a.foto.dateMs);
-            if (diff <= 4 * 60000 && diff < mejorDiff) {
-              mejorDiff = diff;
-              mejorAncla = a;
-            }
+            if (diff <= 4 * 60000 && diff < mejorT) { mejorT = diff; mejor = a; }
           }
         }
-        if (mejorAncla) {
-          asegurarGrupo(mejorAncla.codigo).push(f);
-          return;
-        }
+        if (mejor) { getGrupo(mejor.codigo).push(f); return; }
       }
-
-      // 3) Secuencia (lotes WhatsApp): buscar ancla anterior y siguiente
-      let prevAncla = null;
-      let nextAncla = null;
+      // 2.3 Por secuencia (WhatsApp): ancla anterior o siguiente según vista faltante
+      let prev = null, next = null;
       for (const a of anclas) {
-        if (a.idx < idx) prevAncla = a;
-        if (a.idx > idx && !nextAncla) nextAncla = a;
+        if (a.idx < idx) prev = a;
+        if (a.idx > idx && !next) next = a;
       }
-
-      if (prevAncla && !nextAncla) {
-        asegurarGrupo(prevAncla.codigo).push(f);
-      } else if (!prevAncla && nextAncla) {
-        asegurarGrupo(nextAncla.codigo).push(f);
-      } else if (prevAncla && nextAncla) {
-        const grupoPrev = asegurarGrupo(prevAncla.codigo);
-        const prevYaTieneEstaVista = grupoPrev.some(x => x.vista === f.vista);
-        // Si el grupo anterior ya tiene esta vista (ej. ya tenía Abierta) y viene una caja nueva justo después, adjuntar a la siguiente
-        if (prevYaTieneEstaVista) {
-          asegurarGrupo(nextAncla.codigo).push(f);
-        } else {
-          grupoPrev.push(f);
-        }
+      if (prev && !next) getGrupo(prev.codigo).push(f);
+      else if (!prev && next) getGrupo(next.codigo).push(f);
+      else if (prev && next) {
+        const gPrev = getGrupo(prev.codigo);
+        if (gPrev.some(x => x.vista === f.vista)) getGrupo(next.codigo).push(f);
+        else gPrev.push(f);
       }
     });
 
-    // Crear 1 tarjeta limpia por cada código detectado
     let primera = true;
-    gruposPorCodigo.forEach((fotosGrupo, cod) => {
+    grupos.forEach((fotosGrupo, cod) => {
       const info = normalizarCodigoStrict(cod);
-      const fotoConGps = fotosGrupo.find(x => x.lat !== null && x.lng !== null);
+      const fGps = fotosGrupo.find(x => x.lat !== null && x.lng !== null);
       const nueva = crearTarjetaNueva({
         tipo: info ? info.tipo : card.tipo,
         numNodo: info ? info.numNodo : card.numNodo,
@@ -807,46 +775,55 @@ function segmentarTarjetasMixtasPostOcr() {
         codigo: info ? info.codigo : cod,
         pueblo: card.pueblo,
         provincia: card.provincia,
-        lat: fotoConGps ? fotoConGps.lat : card.lat,
-        lng: fotoConGps ? fotoConGps.lng : card.lng
+        lat: fGps ? fGps.lat : card.lat,
+        lng: fGps ? fGps.lng : card.lng
       });
       nueva.fotos = fotosGrupo;
-      if (primera) {
-        nueva.id = card.id;
-        primera = false;
-      }
-      nuevasTarjetasGlobales.push(nueva);
+      if (primera) { nueva.id = card.id; primera = false; }
+      trasSeparar.push(nueva);
     });
   }
+  APP_DATA.cards = trasSeparar.filter(c => c.fotos.length > 0);
 
-  APP_DATA.cards = nuevasTarjetasGlobales.filter(c => c && c.fotos.length > 0);
-  if (APP_DATA.cards.length > 0 && !APP_DATA.cards.some(c => c.id === APP_DATA.activeCardId)) {
-    APP_DATA.activeCardId = APP_DATA.cards[APP_DATA.cards.length - 1].id;
+  // PASO 3A: Recoger fotos sueltas que quedaron en tarjetas "Sin asignar" si encajan por GPS+hora con una tarjeta confirmada
+  const confirmadas = APP_DATA.cards.filter(c => Boolean(c.codigo) && !c.separadaManual);
+  if (confirmadas.length > 0) {
+    for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
+      const card = APP_DATA.cards[i];
+      if (card.codigo || card.separadaManual || card.bloqueadaCompletar) continue;
+
+      const sobran = [];
+      for (const f of card.fotos) {
+        let destino = null, mejorD = Infinity;
+        for (const dest of confirmadas) {
+          for (const df of dest.fotos) {
+            const okGps = f.lat !== null && df.lat !== null && distanciaMetros(f.lat, f.lng, df.lat, df.lng) <= 25;
+            const okTiempo = !f.hasExifDate || !df.hasExifDate || Math.abs((f.dateMs || 0) - (df.dateMs || 0)) <= 4 * 60000;
+            if (okGps && okTiempo) {
+              const d = distanciaMetros(f.lat, f.lng, df.lat, df.lng);
+              if (d < mejorD) { mejorD = d; destino = dest; }
+            }
+          }
+        }
+        if (destino) destino.fotos.push(f);
+        else sobran.push(f);
+      }
+      card.fotos = sobran;
+      if (card.fotos.length === 0) APP_DATA.cards.splice(i, 1);
+    }
   }
-}
 
-function tieneIdentidadConfirmada(card) {
-  if (!card) return false;
-  return Boolean(
-    card.bloqueadaCompletar ||
-    card.editadoManual ||
-    card.dxfAsignado ||
-    card.fotos.some(f => Boolean(f.ocrCodigo))
-  );
-}
-
-function fusionarTarjetasDuplicadas() {
+  // PASO 3B: Fusionar SOLO tarjetas que tengan el MISMO código real NO VACÍO
   for (let i = 0; i < APP_DATA.cards.length; i++) {
     const base = APP_DATA.cards[i];
-    if (!base || base.separadaManual || !tieneIdentidadConfirmada(base)) continue;
+    if (!base || !base.codigo || base.separadaManual) continue;
 
     for (let j = APP_DATA.cards.length - 1; j > i; j--) {
       const otra = APP_DATA.cards[j];
-      if (!otra || otra.separadaManual || !tieneIdentidadConfirmada(otra)) continue;
+      if (!otra || !otra.codigo || otra.separadaManual) continue;
       if (base.codigo !== otra.codigo) continue;
 
-      const pueblosCompatibles =
-        !base.pueblo || !otra.pueblo || normTexto(base.pueblo) === normTexto(otra.pueblo);
+      const pueblosCompatibles = !base.pueblo || !otra.pueblo || normTexto(base.pueblo) === normTexto(otra.pueblo);
       if (!pueblosCompatibles) continue;
 
       if (!base.pueblo && otra.pueblo) {
@@ -867,57 +844,23 @@ function fusionarTarjetasDuplicadas() {
       APP_DATA.cards.splice(j, 1);
     }
   }
-}
 
-function reagruparFotosHuerfanasPorCercania() {
-  const confirmadas = APP_DATA.cards.filter(c => tieneIdentidadConfirmada(c) && !c.separadaManual);
-  if (!confirmadas.length) return;
+  // PASO 3C: Recalcular alertas y evitar vistas repetidas accidentales en CTOs
+  APP_DATA.cards.forEach(c => {
+    recalcularIdentidadYAlertasTarjeta(c);
+    evitarVistasDuplicadasEnCto(c);
+  });
 
-  for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
-    const card = APP_DATA.cards[i];
-    if (card.separadaManual || tieneIdentidadConfirmada(card)) continue;
-
-    const restantes = [];
-    for (const f of card.fotos) {
-      let mejorDestino = null;
-      let mejorDist = Infinity;
-
-      for (const dest of confirmadas) {
-        if (dest.id === card.id) continue;
-        for (const df of dest.fotos) {
-          const okTiempo = f.hasExifDate && df.hasExifDate && f.dateMs && df.dateMs && Math.abs(f.dateMs - df.dateMs) <= 4 * 60000;
-          const okGps = f.lat !== null && df.lat !== null && distanciaMetros(f.lat, f.lng, df.lat, df.lng) <= 25;
-          if (okGps && (okTiempo || !f.hasExifDate)) {
-            const d = distanciaMetros(f.lat, f.lng, df.lat, df.lng);
-            if (d < mejorDist) {
-              mejorDist = d;
-              mejorDestino = dest;
-            }
-          }
-        }
-      }
-
-      if (mejorDestino) {
-        mejorDestino.fotos.push(f);
-      } else {
-        restantes.push(f);
-      }
-    }
-
-    card.fotos = restantes;
-    if (card.fotos.length === 0) {
-      APP_DATA.cards.splice(i, 1);
-    }
+  if (APP_DATA.cards.length > 0 && !APP_DATA.cards.some(c => c.id === APP_DATA.activeCardId)) {
+    APP_DATA.activeCardId = APP_DATA.cards[APP_DATA.cards.length - 1].id;
   }
 }
 
-// Evita que queden vistas repetidas accidentalmente en una CTO tras agrupar un paquete
 function evitarVistasDuplicadasEnCto(card) {
   if (!card || card.tipo !== "CTO" || card.fotos.length <= 1) return;
   const ordenVistas = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
   const usadas = new Set();
 
-  // Primero marcar las que fueron elegidas a mano o detectadas con seguridad
   card.fotos.forEach(f => {
     if (f.esExtraMismaVista) return;
     if (!usadas.has(f.vista)) {
@@ -988,9 +931,9 @@ function evaluarCruceDxfDeTarjeta(card) {
       const mapaPueblo = FTTH_STATE.diccionarioGps.porPueblo?.[card.pueblo] || {};
       const tieneDxfPueblo = Object.keys(mapaPueblo).length > 0;
       const cercanos40 = (resGps.cercanos || []).filter(c => c.pueblo === card.pueblo && c.dist <= 40);
-      const hayOcrValido = card.fotos.some(f => f.ocrCodigo);
+      const hayOcrValido = card.fotos.some(f => Boolean(f.ocrCodigo));
 
-      if (hayOcrValido && tieneDxfPueblo) {
+      if (hayOcrValido && card.codigo && tieneDxfPueblo) {
         const ptLeido = mapaPueblo[card.codigo];
         if (!ptLeido) {
           const masCerc = cercanos40[0];
@@ -1016,7 +959,7 @@ function evaluarCruceDxfDeTarjeta(card) {
             card.codigo = info.codigo;
             card.dxfAsignado = true;
           }
-        } else {
+        } else if (!card.codigo) {
           card.candidatosCercanos = cercanos40.slice(0, 4).map(c => ({
             codigo: c.codigo,
             dist: Math.round(c.dist)
@@ -1132,6 +1075,8 @@ function renderTarjetas() {
     };
 
     const tipoTxt = etiquetaTipoElemento(card.tipo);
+    const codigoDisplay = card.codigo || "Sin asignar";
+    const codigoColorCls = card.codigo ? "title-code-part" : "title-code-part !text-amber-300";
     const ruletaOpen = APP_DATA.ruletaAbiertaCardId === card.id;
     const estadoPueblo = card.pueblo ? `📍 ${card.pueblo}` : "⚠️ Elegir pueblo";
     const clasePueblo = card.pueblo ? "pueblo-pill" : "pueblo-pill sin-gps";
@@ -1142,7 +1087,7 @@ function renderTarjetas() {
     let html = `
       <div class="element-header">
         <button type="button" class="element-title-btn ${ruletaOpen ? "open" : ""}" onclick="event.stopPropagation(); toggleRuletaCodigo('${card.id}')">
-          <span class="title-type-part">${escapeHtml(tipoTxt)}   </span><span class="title-code-part">${escapeHtml(card.codigo)}</span>
+          <span class="title-type-part">${escapeHtml(tipoTxt)}   </span><span class="${codigoColorCls}">${escapeHtml(codigoDisplay)}</span>
         </button>
 
         <div class="flex items-center gap-1.5 relative">
@@ -1256,7 +1201,7 @@ function evaluarProgresoLocalTarjeta(card) {
   return { ok: false, texto: "Mínimo: Abierta + (Cerrada o Panor.)" };
 }
 
-// Cambio de vista con INTERCAMBIO AUTOMÁTICO en CTOs para evitar vistas duplicadas (ej. dos Cerrada)
+// Cambio de vista con INTERCAMBIO AUTOMÁTICO en CTOs (nunca deja dos Cerrada ni dos Abierta)
 function cambiarVistaFotoChip(cardId, fotoId, nuevaVista) {
   const card = APP_DATA.cards.find(c => c.id === cardId);
   const foto = card && card.fotos.find(f => f.id === fotoId);
@@ -1310,7 +1255,7 @@ function abrirZoomDeTarjeta(cardId, idxFoto) {
   if (!card) return;
   const lista = card.fotos.map(f => ({
     src: APP_DATA.blobUrls.get(f.blobId) || "",
-    caption: `${etiquetaTipoElemento(card.tipo)} ${card.codigo} · ${f.vista}${f.usarParaPotencia ? " con potencia" : ""}`
+    caption: `${etiquetaTipoElemento(card.tipo)} ${card.codigo || "Sin asignar"} · ${f.vista}${f.usarParaPotencia ? " con potencia" : ""}`
   }));
   abrirZoomLista(lista, idxFoto);
 }
@@ -1338,7 +1283,7 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "small-btn justify-between !py-2.5 !px-3 w-full";
-    b.innerHTML = `<span class="font-mono font-bold text-sky-300">${escapeHtml(etiquetaTipoElemento(dest.tipo))} ${escapeHtml(dest.codigo)}</span><span class="text-zinc-400 text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${dest.fotos.length} foto(s)</span>`;
+    b.innerHTML = `<span class="font-mono font-bold text-sky-300">${escapeHtml(etiquetaTipoElemento(dest.tipo))} ${escapeHtml(dest.codigo || "Sin asignar")}</span><span class="text-zinc-400 text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${dest.fotos.length} foto(s)</span>`;
     b.onclick = () => {
       moverFotoLocalATarjeta(cardId, fotoId, dest.id);
       cerrarModalFotosDrive();
@@ -1374,8 +1319,9 @@ function moverFotoLocalATarjeta(origId, fotoId, destId) {
     recalcularIdentidadYAlertasTarjeta(orig);
   }
   recalcularIdentidadYAlertasTarjeta(dest);
+  evitarVistasDuplicadasEnCto(dest);
   guardarSesionYRender();
-  mostrarToast(`Foto movida a ${dest.codigo}`);
+  mostrarToast(`Foto movida a ${dest.codigo || "otra caja"}`);
 }
 
 function separarFotoANuevaTarjeta(cardId, fotoId) {
@@ -1392,7 +1338,7 @@ function separarFotoANuevaTarjeta(cardId, fotoId) {
     numNodo: info ? info.numNodo : orig.numNodo,
     numCaja: info ? info.numCaja : Math.min(99, orig.numCaja + 1),
     prefijoRA: info ? info.prefijo : orig.prefijoRA,
-    codigo: info ? info.codigo : undefined,
+    codigo: info ? info.codigo : "",
     pueblo: orig.pueblo,
     provincia: orig.provincia,
     lat: foto.lat,
@@ -1439,6 +1385,16 @@ function toggleRuletaCodigo(cardId) {
   renderTarjetas();
 }
 
+function confirmarCodigoDesdeRuleta(cardId) {
+  const card = APP_DATA.cards.find(c => c.id === cardId);
+  if (!card) return;
+  card.editadoManual = true;
+  card.codigo = construirCodigoElemento(card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
+  APP_DATA.ruletaAbiertaCardId = null;
+  evaluarCruceDxfDeTarjeta(card);
+  guardarSesionYRender();
+}
+
 function construirHtmlRuletaCabecera(card) {
   const tipos = [
     { v: "CTO", l: "CTO" },
@@ -1473,6 +1429,8 @@ function construirHtmlRuletaCabecera(card) {
     </div>
   `;
 
+  const previewCod = construirCodigoElemento(card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
+
   return `
     <div class="wheel-drawer" onclick="event.stopPropagation()">
       <div class="wheel-grid">
@@ -1488,6 +1446,9 @@ function construirHtmlRuletaCabecera(card) {
           <div class="wheel-col-label">Nº</div>
           ${renderDrum(`wd_col3_${card.id}`, col3Items, card.numCaja)}
         </div>
+      </div>
+      <div class="mt-2 text-center">
+        <button type="button" class="small-btn !bg-sky-600/80 !border-none !text-white !px-4" onclick="confirmarCodigoDesdeRuleta('${card.id}')">✓ Fijar ${escapeHtml(previewCod)}</button>
       </div>
     </div>
   `;
@@ -1620,6 +1581,7 @@ async function abrirConfirmacionSubida() {
   if (!tarjetasConFotos.length) return;
 
   const faltanPueblo = tarjetasConFotos.filter(c => !c.pueblo);
+  const faltanCodigo = tarjetasConFotos.filter(c => !c.codigo);
   const listaEl = document.getElementById("listaConfirmarSubida");
   const avisoBloq = document.getElementById("avisoBloqueoSubida");
   const btnOk = document.getElementById("btnEjecutarSubidaConfirmada");
@@ -1641,7 +1603,7 @@ async function abrirConfirmacionSubida() {
       conteoLocalVistas[vistaReal] = (conteoLocalVistas[vistaReal] || 0) + 1;
       modosPorFoto[f.id] = conteoLocalVistas[vistaReal] > 1 ? "mantener" : "sustituir";
 
-      if (c.pueblo && conteoLocalVistas[vistaReal] === 1) {
+      if (c.pueblo && c.codigo && conteoLocalVistas[vistaReal] === 1) {
         consultas.push({
           key: f.id,
           provincia: c.provincia || obtenerProvinciaDePueblo(c.pueblo),
@@ -1654,7 +1616,7 @@ async function abrirConfirmacionSubida() {
   });
 
   let duplicadosDrive = {};
-  if (navigator.onLine && consultas.length > 0 && faltanPueblo.length === 0) {
+  if (navigator.onLine && consultas.length > 0 && faltanPueblo.length === 0 && faltanCodigo.length === 0) {
     try {
       const res = await apiPost({ action: "verificarDuplicados", consultas }, 18000);
       if (res && res.duplicados) duplicadosDrive = res.duplicados;
@@ -1669,9 +1631,10 @@ async function abrirConfirmacionSubida() {
     box.className = "bg-zinc-950 border border-white/10 rounded-xl p-2.5";
 
     const puebloTxt = c.pueblo ? `📍 ${escapeHtml(c.pueblo)}` : `⚠️ SIN PUEBLO`;
+    const codTxt = c.codigo ? `${escapeHtml(etiquetaTipoElemento(c.tipo))} ${escapeHtml(c.codigo)}` : `⚠️ SIN CÓDIGO`;
     let inner = `
       <div class="flex justify-between items-center mb-1.5">
-        <span class="font-mono font-bold text-sky-300 text-[13px]">${escapeHtml(etiquetaTipoElemento(c.tipo))} ${escapeHtml(c.codigo)}</span>
+        <span class="font-mono font-bold ${c.codigo ? "text-sky-300" : "text-red-400"} text-[13px]">${codTxt}</span>
         <span class="text-[11px] font-semibold ${c.pueblo ? "text-zinc-300" : "text-red-400"}">${puebloTxt}</span>
       </div>
       <div class="text-[11px] text-zinc-400">${c.fotos.map(f => `${escapeHtml(f.vista)}${f.usarParaPotencia ? " +⚡" : ""}`).join(" · ")}</div>
@@ -1696,8 +1659,11 @@ async function abrirConfirmacionSubida() {
     listaEl.appendChild(box);
   });
 
-  if (faltanPueblo.length > 0) {
-    avisoBloq.textContent = `⚠️ Hay ${faltanPueblo.length} caja(s) sin pueblo asignado. Selecciona su pueblo antes de subir.`;
+  if (faltanCodigo.length > 0 || faltanPueblo.length > 0) {
+    const msgs = [];
+    if (faltanCodigo.length > 0) msgs.push(`${faltanCodigo.length} caja(s) sin código asignado`);
+    if (faltanPueblo.length > 0) msgs.push(`${faltanPueblo.length} caja(s) sin pueblo`);
+    avisoBloq.textContent = `⚠️ Falta completar: ${msgs.join(" y ")}.`;
     avisoBloq.style.display = "block";
     btnOk.disabled = true;
   } else {
@@ -1970,7 +1936,7 @@ async function guardarSnapshotHistorial() {
   const snap = {
     id: generarUid("snap"),
     ts: Date.now(),
-    resumen: APP_DATA.cards.map(c => c.codigo).slice(0, 4).join(", "),
+    resumen: APP_DATA.cards.map(c => c.codigo || "Sin asignar").slice(0, 4).join(", "),
     totalFotos,
     cards: serializarTarjetasParaGuardar(APP_DATA.cards)
   };
