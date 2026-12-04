@@ -1,6 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v3 — MAPA-DXF.JS
-// Mapa Leaflet pantalla completa (10 cercanos + IGN PNOA) y Compilador DXF
+// FTTH STUDIO PRO v4.0 — MAPA-DXF.JS
+// Mapa pantalla completa (encuadre dinámico + PNOA IGN + botón 🎯)
+// y Compilador .DXF por streaming de 4 MB (soporta 450+ MB sin sobrescribir pueblos)
 // ============================================================================
 
 let _leafletMap = null;
@@ -16,25 +17,23 @@ const _pueblosDriveCargandoSet = new Set();
 
 // ==================== CARGA Y SINCRONIZACIÓN DICCIONARIO GPS ====================
 async function cargarDiccionarioGpsDesdeServidor(forzarRemoto = true) {
-  // 1) Lectura instantánea de caché local IndexedDB (0 ms)
   const local = await idbGet("meta", "diccionario_gps");
   if (local && local.porPueblo) {
     FTTH_STATE.diccionarioGps = local;
-    fusionarPueblosEnCatalogo(Object.keys(local.porPueblo));
+    fusionarPueblosEnCatalogo();
   }
 
   if (!forzarRemoto || !FTTH_STATE.pin) return FTTH_STATE.diccionarioGps;
 
-  // 2) Sincronización en segundo plano con Drive
   try {
-    const res = await apiGet({ action: "getDiccionarioGpsGlobal" }, 20000);
+    const res = await apiGet({ action: "getDiccionarioGpsGlobal" }, 25000);
     if (res && res.ok && res.porPueblo) {
       FTTH_STATE.diccionarioGps = {
         actualizado: res.actualizado || null,
         porPueblo: res.porPueblo || {}
       };
       await idbSet("meta", "diccionario_gps", FTTH_STATE.diccionarioGps);
-      fusionarPueblosEnCatalogo(Object.keys(res.porPueblo));
+      fusionarPueblosEnCatalogo();
       if (_leafletMap && FTTH_STATE.tabActual === "mapa") {
         refrescarMarcadoresMapa();
       }
@@ -82,9 +81,7 @@ function iniciarOMostrarMapa() {
       _mapaMoveDebounce = setTimeout(refrescarMarcadoresMapa, 110);
     });
 
-    _leafletMap.on("click", () => {
-      cerrarPopupMapa();
-    });
+    _leafletMap.on("click", () => cerrarPopupMapa());
 
     if (FTTH_STATE.gpsLive.ok) {
       _mapaCentradoInicial = true;
@@ -118,6 +115,33 @@ function alternarCapaMapa() {
     _capaActiva = "SAT";
     if (btn) btn.textContent = "🛰️ Satélite";
   }
+}
+
+function centrarMapaEnMiUbicacion() {
+  if (!_leafletMap) return;
+  const irA = (lat, lng, acc) => {
+    FTTH_STATE.gpsLive = { lat, lng, acc: Math.round(acc || 0), ts: Date.now(), ok: true };
+    _mapaCentradoInicial = true;
+    actualizarMarcadorUsuarioMapa(FTTH_STATE.gpsLive);
+    _leafletMap.setView([lat, lng], 19, { animate: true });
+    setTimeout(refrescarMarcadoresMapa, 250);
+  };
+
+  if (FTTH_STATE.gpsLive.ok && (Date.now() - FTTH_STATE.gpsLive.ts) < 20000) {
+    irA(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, FTTH_STATE.gpsLive.acc);
+    return;
+  }
+
+  if (!navigator.geolocation) {
+    mostrarToast("GPS no disponible en este dispositivo");
+    return;
+  }
+  mostrarToast("Buscando tu ubicación...");
+  navigator.geolocation.getCurrentPosition(
+    pos => irA(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
+    () => mostrarToast("No se pudo obtener el GPS. Comprueba que la ubicación esté activada.", 3500),
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+  );
 }
 
 function actualizarMarcadorUsuarioMapa(gps) {
@@ -167,7 +191,6 @@ async function asegurarRegistroDriveParaMapa(pueblo) {
 
   _pueblosDriveCargandoSet.add(pueblo);
   try {
-    // Primero caché local
     const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
     if (cached && cached.elementos && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
       FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached;
@@ -195,36 +218,46 @@ async function asegurarRegistroDriveParaMapa(pueblo) {
 function refrescarMarcadoresMapa() {
   if (!_leafletMap || !_markersLayer) return;
   const center = _leafletMap.getCenter();
+  const bounds = _leafletMap.getBounds().pad(0.15);
+  const zoom = _leafletMap.getZoom();
   const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
 
-  const candidatos = [];
-  Object.keys(porPueblo).forEach(pueblo => {
-    const mapa = porPueblo[pueblo] || {};
+  const vistos = new Map();
+  Object.keys(porPueblo).forEach(clave => {
+    const mapa = porPueblo[clave] || {};
     Object.keys(mapa).forEach(codigo => {
       const pt = mapa[codigo];
       if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
-      // Filtro rápido de caja (~15 km) antes de calcular Haversine
-      if (Math.abs(pt.lat - center.lat) > 0.14 || Math.abs(pt.lng - center.lng) > 0.18) return;
+      if (!bounds.contains([pt.lat, pt.lng])) return;
+
       const dist = distanciaMetros(center.lat, center.lng, pt.lat, pt.lng);
-      candidatos.push({
-        pueblo,
-        codigo,
-        lat: pt.lat,
-        lng: pt.lng,
-        tipo: pt.tipo || "CTO",
-        nodo: pt.nodo || "",
-        dist
-      });
+      const puebloReal = resolverPuebloDePuntoDxf(clave, codigo, pt);
+      const k = `${puebloReal}|${codigo}`;
+      if (!vistos.has(k) || esPuebloOficial(clave)) {
+        vistos.set(k, {
+          pueblo: puebloReal,
+          codigo,
+          lat: pt.lat,
+          lng: pt.lng,
+          tipo: pt.tipo || "CTO",
+          nodo: pt.nodo || "",
+          dist
+        });
+      }
     });
   });
 
-  candidatos.sort((a, b) => a.dist - b.dist);
-  const top10 = candidatos.slice(0, 10);
+  // Muestra todos los elementos dentro de la pantalla (hasta 60 para fluidez total)
+  const visibles = Array.from(vistos.values())
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 60);
+
+  const mostrarEtiquetaFija = zoom >= 17 || visibles.length <= 28;
 
   _markersLayer.clearLayers();
   const pueblosVisibles = new Set();
 
-  top10.forEach(item => {
+  visibles.forEach(item => {
     pueblosVisibles.add(item.pueblo);
     const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
     const esCompleto = Boolean(est && est.completo);
@@ -234,17 +267,17 @@ function refrescarMarcadoresMapa() {
     const labelClass = esCompleto ? "ftth-map-label ok" : "ftth-map-label pend";
 
     const marker = L.circleMarker([item.lat, item.lng], {
-      radius: 9,
+      radius: zoom >= 17 ? 9 : 7,
       color: colorStroke,
-      weight: 2.5,
+      weight: 2.2,
       fillColor: colorFill,
       fillOpacity: 0.92
     });
 
     marker.bindTooltip(item.codigo, {
-      permanent: true,
+      permanent: mostrarEtiquetaFija,
       direction: "top",
-      offset: [0, -10],
+      offset: [0, -9],
       className: labelClass
     });
 
@@ -283,7 +316,6 @@ function abrirPopupMapaElemento(item) {
   document.getElementById("mpTitulo").textContent = `${tipoTxt}   ${item.codigo}`;
   document.getElementById("mpSubtitulo").textContent = `${item.pueblo}${distTxt} · ${estadoTxt}`;
 
-  // Solo pin en Google Maps (sin ruta automática para poder usar Street View libremente)
   const btnMaps = document.getElementById("mpBtnMaps");
   btnMaps.href = `https://www.google.com/maps/search/?api=1&query=${item.lat},${item.lng}`;
 
@@ -315,17 +347,17 @@ async function buscarDireccionEnMapa() {
   const q = String(inp ? inp.value : "").trim();
   if (!q || !_leafletMap) return;
 
-  // Primero comprobar si el técnico ha escrito directamente un código del plano (ej. "17-37" o "N-05")
-  const codNorm = normalizarCodigoStrict(q);
+  const codNorm = normalizarCodigoStrict(q) || normalizarCodigoDxfTolerante(q);
   if (codNorm) {
     const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
     const center = _leafletMap.getCenter();
     let mejor = null;
-    Object.keys(porPueblo).forEach(pueblo => {
-      const pt = porPueblo[pueblo]?.[codNorm.codigo];
+    Object.keys(porPueblo).forEach(clave => {
+      const pt = porPueblo[clave]?.[codNorm.codigo];
       if (pt && typeof pt.lat === "number") {
         const d = distanciaMetros(center.lat, center.lng, pt.lat, pt.lng);
-        if (!mejor || d < mejor.dist) mejor = { pueblo, codigo: codNorm.codigo, ...pt, dist: d };
+        const puebloReal = resolverPuebloDePuntoDxf(clave, codNorm.codigo, pt);
+        if (!mejor || d < mejor.dist) mejor = { pueblo: puebloReal, codigo: codNorm.codigo, ...pt, dist: d };
       }
     });
     if (mejor) {
@@ -339,7 +371,6 @@ async function buscarDireccionEnMapa() {
     }
   }
 
-  // Búsqueda de calle/dirección por Nominatim (España)
   mostrarToast("Buscando dirección...");
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=es&limit=1&q=${encodeURIComponent(q)}`;
@@ -359,14 +390,14 @@ async function buscarDireccionEnMapa() {
   }
 }
 
-// ==================== COMPILADOR ESTRICTO .DXF (ETRS89 UTM 30N -> WGS84) ====================
+// ==================== COMPILADOR .DXF POR STREAMING (450+ MB, HUSO 30N -> WGS84) ====================
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
   const e2 = 2 * f - f * f;
   const ep2 = e2 / (1 - e2);
   const k0 = 0.9996;
-  const lon0 = (-3 * Math.PI) / 180; // Huso 30N (Almería, Murcia, Granada)
+  const lon0 = (-3 * Math.PI) / 180;
 
   const x = easting - 500000.0;
   const y = northing;
@@ -413,11 +444,9 @@ function utm30nToWgs84(easting, northing) {
 
 function convertirCoordsDxfAWgs84(x, y) {
   if (!isFinite(x) || !isFinite(y)) return null;
-  // Caso 1: UTM Huso 30N España (Almería/Murcia/Granada)
   if (x > 200000 && x < 900000 && y > 3900000 && y < 4850000) {
     return utm30nToWgs84(x, y);
   }
-  // Caso 2: Ya en grados WGS84 (lng, lat)
   if (x > -10 && x < 5 && y > 35 && y < 44) {
     return { lat: Number(y.toFixed(7)), lng: Number(x.toFixed(7)) };
   }
@@ -434,7 +463,6 @@ function limpiarTextoMtextDxf(raw) {
     .trim();
 }
 
-// Capas de base cartográfica / catastro que se ignoran para no colar portales ("1-3", "2-4")
 const CAPAS_IGNORAR_DXF = [
   "CATASTRO", "CALLE", "CALLEJERO", "PORTAL", "PARCELA", "MANZANA",
   "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "FACHADA", "NUMERACION", "LABELS"
@@ -446,13 +474,12 @@ function esCapaCartograficaIgnorada(layerName) {
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
-// Parser tolerante EXCLUSIVO para planos .DXF (normaliza a formato oficial de 2 dígitos)
 function normalizarCodigoDxfTolerante(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
   const pad2 = n => String(n).padStart(2, "0");
 
-  // 1) Empalme RD: E-24-02, E-24-2, E 24-2
+  // 1) Empalme RD: E-24-02, E-24-2
   let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -461,7 +488,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 2) Empalme RA: E-AGUI-01, E-AGUI-1, E-VPLA-02
+  // 2) Empalme RA: E-AGUI-01, E-AGUI-1
   m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
@@ -470,7 +497,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 3) Nodo: NODO 01 .. NODO 45, NODO 5, N-05, N-5 (descarta N-332 porque >99)
+  // 3) Nodo: NODO 01 .. NODO 99, N-05, N-5 (descarta N-332)
   m = padded.match(/(?:^|[^A-Z0-9-])(?:NODO|N)[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]);
@@ -479,7 +506,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 4) CTO: 20-02, 20-2, 4-2, CTO 20-2 (descarta portales 78-79, 97-98 porque >64 y fechas 24-11-26)
+  // 4) CTO: 20-02, 20-2, CTO 20-87 (tope 99-99)
   m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -502,20 +529,24 @@ function pareceCodigoFtthMalFormado(token) {
   return false;
 }
 
-function inferirPuebloDesdeNombreArchivoDxf(fileName) {
+function inferirPuebloFijoDeArchivoDxf(fileName) {
   const base = normTexto(String(fileName || "").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " "));
-  const ordenados = [...FTTH_STATE.pueblosCatalogo].sort((a, b) => b.pueblo.length - a.pueblo.length);
+  // Si es plano provincial completo, devuelve null para repartir cada elemento a su pueblo real sin sobrescribir
+  if (base.includes("almeria") || base.includes("granada") || base.includes("red completa provincia")) {
+    return null;
+  }
+  const ordenados = [...CATALOGO_PUEBLOS_BASE].sort((a, b) => b.pueblo.length - a.pueblo.length);
   for (const p of ordenados) {
     if (base.includes(normTexto(p.pueblo))) return p.pueblo;
     if (p.prefijo && new RegExp(`\\b${normTexto(p.prefijo)}\\b`).test(base)) return p.pueblo;
   }
-  const limpio = String(fileName || "").replace(/\.[^/.]+$/, "").trim();
-  return limpio || "Sin_Pueblo";
+  return null;
 }
 
-function parsearArchivoDxfTexto(contenido, nombreArchivo) {
-  const lineas = String(contenido || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-  const puntos = {};
+// Lector streaming en bloques de 4 MB: soporta DXFs de 200-450 MB con <20 MB de RAM
+async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
+  const nombreArchivo = file.name || "plano.dxf";
+  const puebloFijo = inferirPuebloFijoDeArchivoDxf(nombreArchivo);
   const descartados = [];
   const descartadosSet = new Set();
 
@@ -525,6 +556,8 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
   let entLayer = "";
   let entTextParts = [];
   let x10 = null, y20 = null, x11 = null, y21 = null;
+
+  let codePendiente = null;
 
   function procesarEntidadActual() {
     if (!entTipo || !entTextParts.length) return;
@@ -540,10 +573,11 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
     if (!wgs) return;
 
     const trozos = textoCompleto.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
-    trozos.forEach(trozo => {
+    for (let t = 0; t < trozos.length; t++) {
+      const trozo = trozos[t];
       const info = normalizarCodigoDxfTolerante(trozo);
       if (info) {
-        puntos[info.codigo] = {
+        const ptObj = {
           lat: wgs.lat,
           lng: wgs.lng,
           tipo: info.tipo,
@@ -551,6 +585,9 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
           numNodo: info.numNodo,
           numCaja: info.numCaja
         };
+        const puebloDest = puebloFijo || resolverPuebloDePuntoDxf(nombreArchivo, info.codigo, { ...ptObj, layer: entLayer });
+        if (!porPuebloSalida[puebloDest]) porPuebloSalida[puebloDest] = {};
+        porPuebloSalida[puebloDest][info.codigo] = ptObj;
       } else if (pareceCodigoFtthMalFormado(trozo)) {
         const capaTag = entLayer ? `[${entLayer}] ` : "";
         const keyDesc = `${nombreArchivo} -> ${capaTag}"${trozo}"`;
@@ -559,30 +596,27 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
           descartados.push(keyDesc);
         }
       }
-    });
+    }
   }
 
-  for (let i = 0; i < lineas.length - 1; i += 2) {
-    const code = lineas[i].trim();
-    const val = lineas[i + 1].trim();
-
+  function procesarPar(code, val) {
     if (code === "0" && val === "SECTION") {
       esperandoNombreSeccion = true;
-      continue;
+      return;
     }
     if (esperandoNombreSeccion && code === "2") {
       enSeccionEntities = (val.toUpperCase() === "ENTITIES");
       esperandoNombreSeccion = false;
-      continue;
+      return;
     }
     if (code === "0" && val === "ENDSEC") {
       if (enSeccionEntities) procesarEntidadActual();
       enSeccionEntities = false;
       entTipo = "";
-      continue;
+      return;
     }
 
-    if (!enSeccionEntities) continue;
+    if (!enSeccionEntities) return;
 
     if (code === "0") {
       procesarEntidadActual();
@@ -600,13 +634,43 @@ function parsearArchivoDxfTexto(contenido, nombreArchivo) {
     }
   }
 
+  const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB por bloque
+  let offset = 0;
+  let sobrante = "";
+  const totalBytes = file.size || 1;
+
+  while (offset < totalBytes) {
+    const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE, totalBytes));
+    const txtChunk = await slice.text();
+    offset += CHUNK_SIZE;
+
+    const combinado = sobrante + txtChunk;
+    const lineas = combinado.split(/\r\n|\n|\r/);
+    sobrante = offset < totalBytes ? (lineas.pop() || "") : "";
+
+    for (let i = 0; i < lineas.length; i++) {
+      const linea = lineas[i].trim();
+      if (codePendiente === null) {
+        codePendiente = linea;
+      } else {
+        procesarPar(codePendiente, linea);
+        codePendiente = null;
+      }
+    }
+
+    if (typeof onProgress === "function") {
+      onProgress(Math.min(99, Math.round((offset / totalBytes) * 100)));
+    }
+    // Ceder turno al hilo de UI para que el navegador no se congele en planos de 450 MB
+    await new Promise(r => setTimeout(r, 0));
+  }
+
+  if (sobrante && codePendiente !== null) {
+    procesarPar(codePendiente, sobrante.trim());
+  }
   if (enSeccionEntities) procesarEntidadActual();
 
-  return {
-    pueblo: inferirPuebloDesdeNombreArchivoDxf(nombreArchivo),
-    puntos,
-    descartados
-  };
+  return { descartados };
 }
 
 async function compilarArchivosDxfSeleccionados(event) {
@@ -617,7 +681,6 @@ async function compilarArchivosDxfSeleccionados(event) {
   const estadoEl = document.getElementById("estadoCompiladorDxf");
   const descBox = document.getElementById("descartadosDxfBox");
   estadoEl.style.color = "#38bdf8";
-  estadoEl.textContent = `Analizando ${files.length} archivo(s) .DXF...`;
   descBox.style.display = "none";
   descBox.innerHTML = "";
 
@@ -626,14 +689,13 @@ async function compilarArchivosDxfSeleccionados(event) {
   let totalValidos = 0;
 
   try {
-    for (const file of files) {
-      const txt = await file.text();
-      const parsed = parsearArchivoDxfTexto(txt, file.name);
-      if (!porPueblo[parsed.pueblo]) porPueblo[parsed.pueblo] = {};
-      Object.keys(parsed.puntos).forEach(cod => {
-        porPueblo[parsed.pueblo][cod] = parsed.puntos[cod];
+    for (let fIdx = 0; fIdx < files.length; fIdx++) {
+      const file = files[fIdx];
+      estadoEl.textContent = `Analizando (${fIdx + 1}/${files.length}) ${file.name} · 0%...`;
+      const resFile = await parsearArchivoDxfStreaming(file, porPueblo, pct => {
+        estadoEl.textContent = `Analizando (${fIdx + 1}/${files.length}) ${file.name} · ${pct}%...`;
       });
-      if (parsed.descartados.length) todosDescartados.push(...parsed.descartados);
+      if (resFile.descartados.length) todosDescartados.push(...resFile.descartados);
     }
 
     Object.keys(porPueblo).forEach(p => {
@@ -643,7 +705,7 @@ async function compilarArchivosDxfSeleccionados(event) {
     if (todosDescartados.length > 0) {
       descBox.style.display = "block";
       descBox.innerHTML =
-        `<div class="font-bold text-amber-300 mb-1">⚠️ ${todosDescartados.length} rotulación(es) descartada(s) por incumplir norma XX-XX:</div>` +
+        `<div class="font-bold text-amber-300 mb-1">⚠️ ${todosDescartados.length} rotulación(es) descartada(s):</div>` +
         todosDescartados.slice(0, 60).map(d => `<div>• ${escapeHtml(d)}</div>`).join("");
     }
 
@@ -653,14 +715,14 @@ async function compilarArchivosDxfSeleccionados(event) {
       return;
     }
 
-    estadoEl.textContent = `Subiendo ${totalValidos} elemento(s) válidos a Google Drive...`;
+    estadoEl.textContent = `Subiendo ${totalValidos} elemento(s) repartidos en ${Object.keys(porPueblo).length} pueblo(s) a Drive...`;
 
     const res = await apiPost({
       action: "guardarDiccionarioGpsMasivo",
       pinAdmin: FTTH_STATE.pinAdminTemp,
       porPueblo: porPueblo,
       reemplazar: false
-    }, 45000);
+    }, 60000);
 
     if (!res || !res.ok) {
       throw new Error(res?.mensaje || res?.error || "Error guardando diccionario en Drive.");
@@ -668,7 +730,7 @@ async function compilarArchivosDxfSeleccionados(event) {
 
     await cargarDiccionarioGpsDesdeServidor(true);
     estadoEl.style.color = "#34d399";
-    estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos en ${Object.keys(porPueblo).join(", ")}.`;
+    estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos en: ${Object.keys(porPueblo).sort().join(", ")}.`;
     mostrarToast(`Planos .DXF actualizados (${res.totalGuardados} puntos)`);
   } catch (err) {
     estadoEl.style.color = "#f87171";
@@ -680,28 +742,29 @@ window.refrescarResumenAjustesDxf = function () {
   const resumenEl = document.getElementById("resumenDicGpsConfig");
   const sel = document.getElementById("selPuebloLimpiarDxf");
   const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
-  const pueblos = Object.keys(porPueblo).sort((a, b) => a.localeCompare(b));
+  const claves = Object.keys(porPueblo).sort((a, b) => a.localeCompare(b));
 
   let total = 0;
-  pueblos.forEach(p => { total += Object.keys(porPueblo[p] || {}).length; });
+  claves.forEach(p => { total += Object.keys(porPueblo[p] || {}).length; });
 
   if (resumenEl) {
     const fecha = FTTH_STATE.diccionarioGps.actualizado
       ? new Date(FTTH_STATE.diccionarioGps.actualizado).toLocaleString("es-ES")
       : "Sin datos";
-    resumenEl.textContent = `${pueblos.length} pueblo(s) · ${total} elementos GPS · Act: ${fecha}`;
+    resumenEl.textContent = `${claves.length} entrada(s) · ${total} elementos GPS · Act: ${fecha}`;
   }
 
   if (sel) {
     sel.innerHTML = "";
-    if (!pueblos.length) {
-      sel.innerHTML = `<option value="">Sin pueblos cargados</option>`;
+    if (!claves.length) {
+      sel.innerHTML = `<option value="">Sin planos cargados</option>`;
     } else {
-      pueblos.forEach(p => {
+      claves.forEach(p => {
         const n = Object.keys(porPueblo[p] || {}).length;
+        const marca = esPuebloOficial(p) ? "" : "⚠️ [Antiguo] ";
         const opt = document.createElement("option");
         opt.value = p;
-        opt.textContent = `${p} (${n})`;
+        opt.textContent = `${marca}${p} (${n})`;
         sel.appendChild(opt);
       });
     }
