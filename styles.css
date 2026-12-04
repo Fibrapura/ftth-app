@@ -338,6 +338,11 @@ select:focus, input:focus {
   border-radius: 17px;
   padding: 12px;
   margin-top: 12px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.element-card.active-card {
+  border-color: rgba(56, 189, 248, 0.52);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22);
 }
 .element-header {
   display: flex;
@@ -389,7 +394,7 @@ select:focus, input:focus {
   background: #1a1a24;
   border: 1px solid rgba(56, 189, 248, 0.38);
   color: #7dd3fc;
-  padding: 4px 8px;
+  padding: 5px 9px;
   border-radius: 9999px;
   font-size: 10.5px;
   font-weight: 700;
@@ -400,6 +405,22 @@ select:focus, input:focus {
   white-space: nowrap;
 }
 .btn-ia-mini:active { transform: scale(0.94); }
+
+.btn-add-card {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.btn-add-card:active { transform: scale(0.94); }
 
 /* Alertas de incongruencia y selector de candidatos cercanos */
 .alert-incongruence {
@@ -433,7 +454,7 @@ select:focus, input:focus {
 }
 .cand-chip:active { transform: scale(0.95); }
 
-/* Ruleta de código de elemento (solo cabecera, se cierra al tocar fuera) */
+/* Ruleta de código unificada (Captura + Mover/Renombrar Drive) */
 .wheel-drawer {
   background: #07070a;
   border: 1px solid rgba(56, 189, 248, 0.34);
@@ -499,7 +520,7 @@ select:focus, input:focus {
   font-family: 'JetBrains Mono', 'Inter', sans-serif;
 }
 
-/* Miniaturas y 4 chips horizontales compactos de vista */
+/* Miniaturas, esqueleto instantáneo y 4 chips horizontales compactos */
 .thumbs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
 .thumb-card {
   background: #16161c;
@@ -518,6 +539,26 @@ select:focus, input:focus {
   border-radius: 8px;
   cursor: zoom-in;
   display: block;
+  background: #09090b;
+}
+
+.thumb-skeleton {
+  width: 100%;
+  height: 112px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #18181f 25%, #262632 50%, #18181f 75%);
+  background-size: 200% 100%;
+  animation: ftthPulse 1.1s infinite linear;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 700;
+}
+@keyframes ftthPulse {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .view-chips-4 {
@@ -555,7 +596,7 @@ select:focus, input:focus {
 .btn-potencia-mini {
   width: 100%;
   margin-top: 4px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: 7px;
   font-size: 9.5px;
   font-weight: 600;
@@ -732,6 +773,26 @@ select:focus, input:focus {
   font-weight: 700;
   cursor: pointer;
 }
+.map-locate-btn {
+  position: absolute;
+  top: 96px;
+  right: 10px;
+  z-index: 500;
+  background: rgba(9, 9, 11, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #38bdf8;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  font-size: 17px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+}
+.map-locate-btn:active { transform: scale(0.92); }
+
 .map-popup-sheet {
   display: none;
   position: absolute;
@@ -760,7 +821,7 @@ select:focus, input:focus {
 .ftth-map-label.pend { border-color: #fbbf24 !important; color: #fde68a !important; }
 .ftth-map-label::before { display: none !important; }
 
-/* ==================== PESTAÑA 3: LISTADO ESTILO EXCEL (3 COLUMNAS) ==================== */
+/* ==================== PESTAÑA 3: LISTADO JERÁRQUICO POR TIPO ==================== */
 .excel-toolbar {
   display: flex;
   flex-direction: column;
@@ -796,6 +857,62 @@ select:focus, input:focus {
   border-radius: 16px;
   overflow: hidden;
 }
+.elem-cat-list {
+  display: flex;
+  flex-direction: column;
+}
+.elem-cat-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.elem-cat-card:last-child { border-bottom: none; }
+.elem-cat-card:hover { background: rgba(56, 189, 248, 0.08); }
+.elem-cat-card:active { background: rgba(56, 189, 248, 0.14); }
+.elem-cat-title { font-size: 14px; font-weight: 800; color: #fafafa; }
+.elem-cat-meta { font-size: 11.5px; color: #a1a1aa; margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
+
+.list-subbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  background: #14141b;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.node-pills-scroll {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 7px 11px;
+  background: #0d0d12;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  scrollbar-width: none;
+}
+.node-pills-scroll::-webkit-scrollbar { display: none; }
+.node-pill-btn {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: 'JetBrains Mono', monospace;
+  background: #1a1a22;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #a1a1aa;
+  cursor: pointer;
+}
+.node-pill-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.7);
+  color: #e0f2fe;
+}
+
 .excel-head {
   display: grid;
   grid-template-columns: 1.15fr 1.1fr 0.75fr;
@@ -880,12 +997,12 @@ select:focus, input:focus {
   display: block;
 }
 
-/* Modales generales y Zoom con swipe */
+/* Modales generales y Visor Zoom Universal (pellizco + rueda + arrastre) */
 .modal-overlay {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.86);
+  background: rgba(0, 0, 0, 0.88);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   z-index: 9999;
@@ -905,31 +1022,60 @@ select:focus, input:focus {
   overflow-y: auto;
 }
 
-.zoom-stage {
+.zoom-viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  max-width: 100%;
-  max-height: 92vh;
   user-select: none;
 }
 .zoom-img {
-  max-width: 94vw;
-  max-height: 78vh;
+  max-width: 96vw;
+  max-height: 82vh;
   object-fit: contain;
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.85);
+  transform-origin: center center;
+  will-change: transform;
+  cursor: grab;
+  -webkit-user-drag: none;
 }
+.zoom-img.dragging { cursor: grabbing; }
 .zoom-caption {
-  margin-top: 10px;
-  font-size: 12.5px;
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
   font-weight: 600;
-  color: #d4d4d8;
-  background: rgba(24, 24, 27, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  padding: 5px 14px;
+  color: #e4e4e7;
+  background: rgba(18, 18, 24, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 6px 14px;
   border-radius: 9999px;
+  z-index: 10006;
+  max-width: 90vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.zoom-scale-pill {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  background: rgba(18, 18, 24, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 9999px;
+  z-index: 10006;
+  cursor: pointer;
 }
 .zoom-nav-btn {
   position: fixed;
@@ -947,12 +1093,12 @@ select:focus, input:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 10005;
+  z-index: 10006;
 }
 .close-zoom {
   position: fixed; top: 16px; right: 16px;
   background: #dc2626; color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.22); padding: 8px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.22); padding: 7px 14px;
   border-radius: 9999px; font-weight: 700; font-size: 12.5px; cursor: pointer;
   z-index: 10006;
 }
