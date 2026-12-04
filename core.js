@@ -1,16 +1,17 @@
 // ============================================================================
-// FTTH STUDIO PRO v3.1 — CORE.JS
-// Red (/exec + fallback multi-cuenta), PINs, IndexedDB, EXIF, Compresión, GPS
+// FTTH STUDIO PRO v4.0 — CORE.JS
+// Red (/exec + fallback), PINs, Catálogo Oficial, IndexedDB, EXIF, GPS y Zoom
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
-const EXEC_URL_REV = "v3.1";
+const EXEC_URL_REV = "v4.0";
 
-// Limpia URLs /exec antiguas cacheadas en perfiles viejos de Chrome antes de arrancar
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
   localStorage.removeItem("ftth_script_url");
   localStorage.setItem("ftth_exec_rev", EXEC_URL_REV);
 }
+
+const PROVINCIAS_OFICIALES = ["Almería", "Murcia", "Granada"];
 
 const PREFIJOS_OFICIALES = [
   "ANTS", "CAMH", "SISI", "VERA", "TURR", "GARR", "SJT", "VPLA", "GALL", "MOJC",
@@ -49,7 +50,23 @@ window.FTTH_STATE = {
   diccionarioGps: { actualizado: null, porPueblo: {} },
   registrosDrivePorPueblo: {},
   gpsLive: { lat: null, lng: null, acc: null, ts: 0, ok: false },
-  zoom: { lista: [], idx: 0, touchX: 0 },
+  zoom: {
+    lista: [],
+    idx: 0,
+    scale: 1,
+    tx: 0,
+    ty: 0,
+    pinchStartDist: 0,
+    pinchStartScale: 1,
+    panStartX: 0,
+    panStartY: 0,
+    panOriginX: 0,
+    panOriginY: 0,
+    swipeStartX: 0,
+    dragging: false,
+    lastTapTs: 0,
+    inited: false
+  },
   online: navigator.onLine
 };
 
@@ -113,7 +130,7 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 3) CTO: XX-XX (rechaza fibras 1-4 y fechas 2026-12-02)
+  // 3) CTO: XX-XX
   m = padded.match(/(?:^|[^A-Z0-9-])(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -159,34 +176,91 @@ function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
   return `${n}-${c}`;
 }
 
+// ==================== CATÁLOGO OFICIAL DE PUEBLOS (SIN "OTROS") ====================
+function esPuebloOficial(nombre) {
+  if (!nombre) return false;
+  const clave = normTexto(nombre).replace(/\s+/g, "");
+  return CATALOGO_PUEBLOS_BASE.some(p => normTexto(p.pueblo).replace(/\s+/g, "") === clave);
+}
+
+function obtenerPuebloOficialExacto(nombre) {
+  if (!nombre) return null;
+  const clave = normTexto(nombre).replace(/\s+/g, "");
+  const found = CATALOGO_PUEBLOS_BASE.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === clave);
+  return found ? found.pueblo : null;
+}
+
+function obtenerPuebloPorPrefijo(prefijo) {
+  if (!prefijo) return null;
+  const up = String(prefijo).trim().toUpperCase();
+  const found = CATALOGO_PUEBLOS_BASE.find(p => p.prefijo === up);
+  return found ? found.pueblo : null;
+}
+
+function resolverPuebloOficialPorCoordenadas(lat, lng, pistaTexto = "") {
+  const pista = normTexto(pistaTexto);
+  let candidatos = CATALOGO_PUEBLOS_BASE;
+
+  if (pista.includes("almeria")) {
+    candidatos = CATALOGO_PUEBLOS_BASE.filter(p => p.provincia === "Almería");
+  } else if (pista.includes("granada")) {
+    candidatos = CATALOGO_PUEBLOS_BASE.filter(p => p.provincia === "Granada");
+  } else if (pista.includes("murcia") || pista.includes("aguilas")) {
+    candidatos = CATALOGO_PUEBLOS_BASE.filter(p => p.provincia === "Murcia");
+  }
+
+  if (typeof lat !== "number" || typeof lng !== "number" || isNaN(lat) || isNaN(lng)) {
+    return candidatos[0] ? candidatos[0].pueblo : "Vera Pueblo";
+  }
+
+  let mejor = null;
+  let minD = Infinity;
+  candidatos.forEach(p => {
+    if (typeof p.lat === "number" && typeof p.lng === "number") {
+      const d = distanciaMetros(lat, lng, p.lat, p.lng);
+      if (d < minD) { minD = d; mejor = p.pueblo; }
+    }
+  });
+  return mejor || (candidatos[0] ? candidatos[0].pueblo : "Vera Pueblo");
+}
+
+function resolverPuebloDePuntoDxf(clavePueblo, codigo, pt) {
+  const exacto = obtenerPuebloOficialExacto(clavePueblo);
+  if (exacto) return exacto;
+
+  const info = normalizarCodigoStrict(codigo);
+  if (info && info.prefijo) {
+    const porPref = obtenerPuebloPorPrefijo(info.prefijo);
+    if (porPref) return porPref;
+  }
+
+  if (pt && pt.layer) {
+    const lNorm = normTexto(pt.layer);
+    const ordenados = [...CATALOGO_PUEBLOS_BASE].sort((a, b) => b.pueblo.length - a.pueblo.length);
+    for (const p of ordenados) {
+      if (lNorm.includes(normTexto(p.pueblo))) return p.pueblo;
+      if (p.prefijo && new RegExp(`\\b${normTexto(p.prefijo)}\\b`).test(lNorm)) return p.pueblo;
+    }
+  }
+
+  return resolverPuebloOficialPorCoordenadas(pt ? pt.lat : null, pt ? pt.lng : null, clavePueblo);
+}
+
 function obtenerPrefijoDePueblo(nombrePueblo) {
   const target = normTexto(nombrePueblo).replace(/\s+/g, "");
-  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target && p.prefijo);
+  const found = CATALOGO_PUEBLOS_BASE.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target && p.prefijo);
   return found ? found.prefijo : "VPLA";
 }
 
 function obtenerProvinciaDePueblo(nombrePueblo) {
   const target = normTexto(nombrePueblo).replace(/\s+/g, "");
-  const found = FTTH_STATE.pueblosCatalogo.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target);
+  const found = CATALOGO_PUEBLOS_BASE.find(p => normTexto(p.pueblo).replace(/\s+/g, "") === target);
   return found && found.provincia ? found.provincia : "Almería";
 }
 
-function fusionarPueblosEnCatalogo(listaPueblos) {
-  const claveSinEspacios = s => normTexto(s).replace(/\s+/g, "");
-  (listaPueblos || []).forEach(item => {
-    const nombre = typeof item === "string" ? item : (item && item.pueblo);
-    if (!nombre) return;
-    const clave = claveSinEspacios(nombre);
-    if (!FTTH_STATE.pueblosCatalogo.some(p => claveSinEspacios(p.pueblo) === clave)) {
-      FTTH_STATE.pueblosCatalogo.push({
-        provincia: (item && item.provincia) || "Otros",
-        pueblo: nombre,
-        prefijo: "",
-        lat: null,
-        lng: null
-      });
-    }
-  });
+// Mantiene cerrado el catálogo a los 20 pueblos oficiales (nunca crea categoría "Otros")
+function fusionarPueblosEnCatalogo() {
+  FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
 // ==================== INDEXEDDB (FTTH_DB_V3) ====================
@@ -250,6 +324,22 @@ async function idbDelete(storeName, key) {
   } catch (_) {
     return false;
   }
+}
+
+async function idbPurgarDriveThumbsSiExcede(maxItems = 150) {
+  try {
+    const db = await idbInit();
+    const tx = db.transaction("drive_thumbs", "readwrite");
+    const store = tx.objectStore("drive_thumbs");
+    const req = store.getAllKeys();
+    req.onsuccess = () => {
+      const keys = req.result || [];
+      if (keys.length > maxItems) {
+        const sobran = keys.length - maxItems;
+        for (let i = 0; i < sobran; i++) store.delete(keys[i]);
+      }
+    };
+  } catch (_) {}
 }
 
 async function idbLimpiarBlobsHuerfanos(idsActivosSet) {
@@ -380,7 +470,7 @@ async function enviarPinDesbloqueo() {
 
     FTTH_STATE.pin = pinVal;
     localStorage.setItem("ftth_pin", pinVal);
-    if (res.pueblos) fusionarPueblosEnCatalogo(res.pueblos);
+    fusionarPueblosEnCatalogo();
 
     document.getElementById("pinModal").style.display = "none";
     actualizarBadgeConexion("Drive ✓", true);
@@ -508,18 +598,9 @@ async function leerExifFoto(file) {
     }
   } catch (_) {}
 
-  if (!dateMs) {
-    dateMs = file.lastModified || Date.now();
-  }
+  if (!dateMs) dateMs = file.lastModified || Date.now();
 
-  return {
-    lat,
-    lng,
-    dateMs,
-    hasExifDate,
-    hasCameraMeta,
-    fileName: file.name || ""
-  };
+  return { lat, lng, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "" };
 }
 
 function calcularNitidezCanvas(source, srcW, srcH) {
@@ -581,9 +662,7 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (mejorarContraste) {
-      ctx.filter = "contrast(1.16) saturate(1.06)";
-    }
+    if (mejorarContraste) ctx.filter = "contrast(1.16) saturate(1.06)";
     ctx.drawImage(dec.source, 0, 0, w, h);
 
     const blurScore = mejorarContraste ? 999 : calcularNitidezCanvas(dec.source, dec.width, dec.height);
@@ -651,21 +730,26 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
   if (typeof lat !== "number" || typeof lng !== "number") return null;
 
   const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
-  const candidatos = [];
+  const vistos = new Map();
 
-  Object.keys(porPueblo).forEach(pueblo => {
-    const mapa = porPueblo[pueblo] || {};
+  Object.keys(porPueblo).forEach(clave => {
+    const mapa = porPueblo[clave] || {};
     Object.keys(mapa).forEach(codigo => {
       const pt = mapa[codigo];
       if (pt && typeof pt.lat === "number" && typeof pt.lng === "number") {
         const d = distanciaMetros(lat, lng, pt.lat, pt.lng);
         if (d <= 6000) {
-          candidatos.push({ pueblo, codigo, dist: d, ...pt });
+          const puebloReal = resolverPuebloDePuntoDxf(clave, codigo, pt);
+          const k = `${puebloReal}|${codigo}`;
+          if (!vistos.has(k) || d < vistos.get(k).dist) {
+            vistos.set(k, { pueblo: puebloReal, codigo, dist: d, ...pt });
+          }
         }
       }
     });
   });
 
+  const candidatos = Array.from(vistos.values());
   if (candidatos.length > 0) {
     candidatos.sort((a, b) => a.dist - b.dist);
     const primero = candidatos[0];
@@ -678,7 +762,7 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
   }
 
   let mejor = null;
-  FTTH_STATE.pueblosCatalogo.forEach(p => {
+  CATALOGO_PUEBLOS_BASE.forEach(p => {
     if (typeof p.lat === "number" && typeof p.lng === "number") {
       const d = distanciaMetros(lat, lng, p.lat, p.lng);
       if (d <= 8000 && (!mejor || d < mejor.dist)) {
@@ -689,7 +773,7 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
   return mejor;
 }
 
-// ==================== MENÚ JERÁRQUICO DE PUEBLOS ====================
+// ==================== MENÚ JERÁRQUICO DE PUEBLOS (SOLO 3 PROVINCIAS OFICIALES) ====================
 function abrirMenuPueblo(event, menuId, contexto) {
   if (event) event.stopPropagation();
   cerrarFlotantes(menuId);
@@ -705,21 +789,15 @@ function abrirMenuPueblo(event, menuId, contexto) {
 
 function renderizarProvinciasEnMenu(menu, contexto) {
   const porProv = {};
-  FTTH_STATE.pueblosCatalogo.forEach(p => {
-    const prov = p.provincia || "Otros";
-    if (!porProv[prov]) porProv[prov] = [];
-    porProv[prov].push(p.pueblo);
-  });
-
-  const ordenProvs = Object.keys(porProv).sort((a, b) => {
-    const pref = ["Almería", "Murcia", "Granada"];
-    const ia = pref.indexOf(a), ib = pref.indexOf(b);
-    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-    return a.localeCompare(b);
+  CATALOGO_PUEBLOS_BASE.forEach(p => {
+    if (!PROVINCIAS_OFICIALES.includes(p.provincia)) return;
+    if (!porProv[p.provincia]) porProv[p.provincia] = [];
+    porProv[p.provincia].push(p.pueblo);
   });
 
   menu.innerHTML = "";
-  ordenProvs.forEach(prov => {
+  PROVINCIAS_OFICIALES.forEach(prov => {
+    if (!porProv[prov] || !porProv[prov].length) return;
     const row = document.createElement("div");
     row.className = "dd-item";
     row.innerHTML = `<span>📍 ${escapeHtml(prov)}</span><span class="text-zinc-500 text-[11px]">${porProv[prov].length} ›</span>`;
@@ -767,9 +845,140 @@ function cerrarFlotantes(exceptMenuId) {
   }
 }
 
-// ==================== VISOR ZOOM CON SWIPE (SOLO MISMA CAJA) ====================
+// ==================== VISOR ZOOM UNIVERSAL (PELLIZCO + RUEDA + ARRASTRE + SWIPE 1X) ====================
+function aplicarTransformZoom() {
+  const z = FTTH_STATE.zoom;
+  const img = document.getElementById("zoomImg");
+  const pill = document.getElementById("zoomScalePill");
+  if (!img) return;
+
+  z.scale = Math.max(1, Math.min(5, z.scale));
+  if (z.scale <= 1.02) {
+    z.scale = 1;
+    z.tx = 0;
+    z.ty = 0;
+  } else {
+    const maxPanX = (window.innerWidth * (z.scale - 1)) * 0.65;
+    const maxPanY = (window.innerHeight * (z.scale - 1)) * 0.65;
+    z.tx = Math.max(-maxPanX, Math.min(maxPanX, z.tx));
+    z.ty = Math.max(-maxPanY, Math.min(maxPanY, z.ty));
+  }
+
+  img.style.transform = `translate3d(${z.tx}px, ${z.ty}px, 0) scale(${z.scale})`;
+  if (pill) {
+    pill.style.display = z.scale > 1.05 ? "block" : "none";
+    pill.textContent = `${z.scale.toFixed(1)}x ↺`;
+  }
+}
+
+function resetZoomView() {
+  FTTH_STATE.zoom.scale = 1;
+  FTTH_STATE.zoom.tx = 0;
+  FTTH_STATE.zoom.ty = 0;
+  aplicarTransformZoom();
+}
+
+function iniciarEventosZoomUniversal() {
+  const z = FTTH_STATE.zoom;
+  if (z.inited) return;
+  const vp = document.getElementById("zoomViewport");
+  const img = document.getElementById("zoomImg");
+  if (!vp || !img) return;
+  z.inited = true;
+
+  const dist2 = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  // Rueda del ratón en PC (zoom fluido)
+  vp.addEventListener("wheel", e => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 0.85;
+    z.scale = Math.max(1, Math.min(5, z.scale * factor));
+    aplicarTransformZoom();
+  }, { passive: false });
+
+  // Doble clic en PC
+  img.addEventListener("dblclick", e => {
+    e.stopPropagation();
+    if (z.scale > 1.2) resetZoomView();
+    else { z.scale = 2.5; aplicarTransformZoom(); }
+  });
+
+  // Arrastre con ratón en PC cuando hay zoom
+  img.addEventListener("mousedown", e => {
+    if (z.scale <= 1) return;
+    e.preventDefault();
+    z.dragging = true;
+    z.panStartX = e.clientX;
+    z.panStartY = e.clientY;
+    z.panOriginX = z.tx;
+    z.panOriginY = z.ty;
+    img.classList.add("dragging");
+  });
+
+  window.addEventListener("mousemove", e => {
+    if (!z.dragging) return;
+    z.tx = z.panOriginX + (e.clientX - z.panStartX);
+    z.ty = z.panOriginY + (e.clientY - z.panStartY);
+    aplicarTransformZoom();
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!z.dragging) return;
+    z.dragging = false;
+    img.classList.remove("dragging");
+  });
+
+  // Táctil móvil: pellizco (2 dedos), pan (1 dedo en >1x), swipe (1 dedo en 1x) y doble toque
+  vp.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      z.pinchStartDist = dist2(e.touches[0], e.touches[1]);
+      z.pinchStartScale = z.scale;
+    } else if (e.touches.length === 1) {
+      const t = e.touches[0];
+      const now = Date.now();
+      if (e.target === img && now - z.lastTapTs < 280) {
+        z.lastTapTs = 0;
+        if (z.scale > 1.2) resetZoomView();
+        else { z.scale = 2.5; aplicarTransformZoom(); }
+        return;
+      }
+      z.lastTapTs = now;
+      z.swipeStartX = t.clientX;
+      z.panStartX = t.clientX;
+      z.panStartY = t.clientY;
+      z.panOriginX = z.tx;
+      z.panOriginY = z.ty;
+    }
+  }, { passive: false });
+
+  vp.addEventListener("touchmove", e => {
+    if (e.touches.length === 2 && z.pinchStartDist > 0) {
+      e.preventDefault();
+      const d = dist2(e.touches[0], e.touches[1]);
+      z.scale = Math.max(1, Math.min(5, z.pinchStartScale * (d / z.pinchStartDist)));
+      aplicarTransformZoom();
+    } else if (e.touches.length === 1 && z.scale > 1) {
+      e.preventDefault();
+      const t = e.touches[0];
+      z.tx = z.panOriginX + (t.clientX - z.panStartX);
+      z.ty = z.panOriginY + (t.clientY - z.panStartY);
+      aplicarTransformZoom();
+    }
+  }, { passive: false });
+
+  vp.addEventListener("touchend", e => {
+    if (e.touches.length < 2) z.pinchStartDist = 0;
+    if (e.touches.length === 0 && e.changedTouches.length === 1 && z.scale === 1) {
+      const dx = e.changedTouches[0].clientX - z.swipeStartX;
+      if (Math.abs(dx) > 52) navegarZoom(dx < 0 ? 1 : -1);
+    }
+  });
+}
+
 function abrirZoomLista(lista, idxInicial = 0) {
   if (!lista || !lista.length) return;
+  iniciarEventosZoomUniversal();
   FTTH_STATE.zoom.lista = lista;
   FTTH_STATE.zoom.idx = Math.max(0, Math.min(lista.length - 1, idxInicial));
   renderZoomActual();
@@ -784,6 +993,7 @@ function renderZoomActual() {
   const z = FTTH_STATE.zoom;
   const item = z.lista[z.idx];
   if (!item) return;
+  resetZoomView();
   document.getElementById("zoomImg").src = item.src;
   const cap = document.getElementById("zoomCaption");
   const textoCap = item.caption ? (z.lista.length > 1 ? `${item.caption} (${z.idx + 1}/${z.lista.length})` : item.caption) : "";
@@ -803,16 +1013,7 @@ function navegarZoom(dir) {
 function cerrarZoom() {
   document.getElementById("zoomModal").style.display = "none";
   document.getElementById("zoomImg").src = "";
-}
-
-function zoomTouchStart(e) {
-  if (e.touches && e.touches.length === 1) FTTH_STATE.zoom.touchX = e.touches[0].clientX;
-}
-
-function zoomTouchEnd(e) {
-  if (!e.changedTouches || !e.changedTouches.length) return;
-  const dx = e.changedTouches[0].clientX - FTTH_STATE.zoom.touchX;
-  if (Math.abs(dx) > 45) navegarZoom(dx < 0 ? 1 : -1);
+  resetZoomView();
 }
 
 document.addEventListener("keydown", e => {
@@ -821,6 +1022,9 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") cerrarZoom();
     else if (e.key === "ArrowLeft") navegarZoom(-1);
     else if (e.key === "ArrowRight") navegarZoom(1);
+    else if (e.key === "+" || e.key === "=") { FTTH_STATE.zoom.scale *= 1.25; aplicarTransformZoom(); }
+    else if (e.key === "-") { FTTH_STATE.zoom.scale *= 0.8; aplicarTransformZoom(); }
+    else if (e.key === "0") resetZoomView();
   }
 });
 
@@ -833,7 +1037,7 @@ window.handleAndroidBack = function () {
   const modales = [
     "pinAdminModal", "ajustesModal", "confirmarSubidaModal",
     "confirmarRestaurarModal", "historialModal", "potenciaModal",
-    "fotosDriveModal", "moverFotoModal"
+    "addFotoModal", "fotosDriveModal", "moverFotoModal"
   ];
   for (const id of modales) {
     const el = document.getElementById(id);
