@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private val APP_URL = "https://fibrapura.github.io/ftth-app/"
 
     private lateinit var webView: WebView
+    private var webViewReady = false
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
@@ -71,6 +72,16 @@ class MainActivity : AppCompatActivity() {
     private val ocrExecutor = Executors.newSingleThreadExecutor()
     private val textRecognizer by lazy {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    }
+
+    private val uploadListener = object : UploadForegroundService.UploadListener {
+        override fun onProgress(stateJson: String) {
+            enviarProgresoSubidaAWeb(stateJson)
+        }
+
+        override fun onCompleted(resultJson: String) {
+            enviarSubidaCompletadaAWeb(resultJson)
+        }
     }
 
     data class PhotoItem(
@@ -158,6 +169,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun enqueueUpload(payloadJson: String): Boolean {
+            return UploadForegroundService.enqueueItem(this@MainActivity, payloadJson)
+        }
+
+        @JavascriptInterface
+        fun retryPendingUploads() {
+            UploadForegroundService.retryFailed(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun getUploadQueueState(): String {
+            return UploadForegroundService.getQueueStateJson(this@MainActivity)
+        }
     }
 
     private fun devolverResultadoOcr(cbId: String, rawText: String) {
@@ -169,6 +195,37 @@ class MainActivity : AppCompatActivity() {
                 null
             )
         }
+    }
+
+    private fun enviarProgresoSubidaAWeb(stateJson: String) {
+        if (!webViewReady) return
+        val safe = JSONObject.quote(stateJson)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.onAndroidUploadProgress && window.onAndroidUploadProgress($safe);",
+                null
+            )
+        }
+    }
+
+    private fun enviarSubidaCompletadaAWeb(resultJson: String) {
+        if (!webViewReady) return
+        val safe = JSONObject.quote(resultJson)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.onAndroidUploadComplete && window.onAndroidUploadComplete($safe);",
+                null
+            )
+        }
+    }
+
+    private fun activarListenerYSincronizarSubidas() {
+        UploadForegroundService.setListener(uploadListener)
+        val pendientes = UploadForegroundService.drainCompletedBuffer()
+        for (ev in pendientes) {
+            enviarSubidaCompletadaAWeb(ev)
+        }
+        enviarProgresoSubidaAWeb(UploadForegroundService.getQueueStateJson(this))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -213,6 +270,12 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                webViewReady = true
+                activarListenerYSincronizarSubidas()
+            }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
@@ -248,7 +311,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Botón Atrás coordinado directamente con JS (sin bucles)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 webView.evaluateJavascript(
@@ -266,10 +328,22 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl(APP_URL)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (webViewReady) activarListenerYSincronizarSubidas()
+    }
+
+    override fun onPause() {
+        // Desconectamos listener en segundo plano para que las completadas queden en búfer seguro
+        UploadForegroundService.setListener(null)
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        super.onDestroy()
+        UploadForegroundService.setListener(null)
         ocrExecutor.shutdownNow()
         try { textRecognizer.close() } catch (_: Exception) {}
+        super.onDestroy()
     }
 
     private fun deliverFiles(uris: Array<Uri>?) {
@@ -306,6 +380,9 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
         todos.addAll(permisosGaleria())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            todos.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
         val faltan = todos.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -397,7 +474,6 @@ class MainActivity : AppCompatActivity() {
             val input = abrirStreamOriginal(item.id) ?: return null
             input.use { ins -> tmpFile.outputStream().use { outs -> ins.copyTo(outs) } }
 
-            // 1) Extraer GPS y fecha real EXACTOS del original intacto
             var lat: Double? = null
             var lng: Double? = null
             var dateMs = item.dateMs
@@ -413,7 +489,6 @@ class MainActivity : AppCompatActivity() {
                 orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
             } catch (_: Exception) {}
 
-            // 2) Decodificar con muestreo seguro (evita OOM en fotos de 50MP) y rotar si aplica
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)
             var sample = 1
@@ -551,7 +626,6 @@ class MainActivity : AppCompatActivity() {
         header.addView(btnCerrar)
         root.addView(header)
 
-        // Banner Android 14+ si el técnico eligió acceso parcial en vez de "Permitir todo"
         if (esAccesoParcialAndroid14()) {
             val warnBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -664,7 +738,6 @@ class MainActivity : AppCompatActivity() {
             bgExecutor.execute {
                 limpiarCacheAntigua()
 
-                // Caso 1: Apertura directa por pulsación larga desde AndroidFTTH.openGallerySingle
                 if (vistaDirecta != null && lista.isNotEmpty()) {
                     val json = procesarFotoOriginalParaBridge(lista[0], vistaDirecta)
                     runOnUiThread {
@@ -678,7 +751,6 @@ class MainActivity : AppCompatActivity() {
                     return@execute
                 }
 
-                // Caso 2: Selector de paquete / archivo estándar (entrega archivos originales intactos al WebView)
                 val outUris = mutableListOf<Uri>()
                 for (item in lista) {
                     try {
@@ -797,7 +869,6 @@ class MainActivity : AppCompatActivity() {
 
         grid.adapter = adapter
 
-        // Consulta SQL real con paginación (sin tope de 300 fotos)
         fun cargarPaginaFotos(reiniciar: Boolean) {
             if (reiniciar) {
                 offsetActual = 0
