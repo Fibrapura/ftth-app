@@ -36,7 +36,7 @@ body.mode-mapa {
   max-width: 100%;
 }
 
-/* Barra superior minimalista */
+/* Barra superior */
 .top-utility-bar {
   display: flex;
   justify-content: space-between;
@@ -121,8 +121,8 @@ select:focus, input:focus {
 
 /* Banners */
 .completing-banner {
-  background: linear-gradient(135deg, rgba(14, 116, 144, 0.34) 0%, #141419 100%);
-  border: 1px solid rgba(56, 189, 248, 0.5);
+  background: linear-gradient(135deg, rgba(14, 116, 144, 0.36) 0%, #141419 100%);
+  border: 1px solid rgba(56, 189, 248, 0.6);
   border-radius: 14px;
   padding: 10px 13px;
   margin-bottom: 10px;
@@ -166,6 +166,19 @@ select:focus, input:focus {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+/* Barra clara de destino para los 4 botones superiores */
+.destino-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: rgba(56, 189, 248, 0.11);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+  padding: 7px 10px;
+  margin-bottom: 8px;
 }
 
 /* Tira separada de fotos ya existentes en Drive */
@@ -341,9 +354,32 @@ select:focus, input:focus {
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 .element-card.active-card {
-  border-color: rgba(56, 189, 248, 0.52);
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.78);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25), 0 10px 24px -12px rgba(56, 189, 248, 0.45);
 }
+.element-card.completing-card {
+  border-color: rgba(52, 211, 153, 0.75);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+}
+.active-card-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  padding: 2px 8px;
+  border-radius: 9999px;
+  margin-bottom: 7px;
+}
+.active-card-badge.completing {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
 .element-header {
   display: flex;
   justify-content: space-between;
@@ -427,12 +463,23 @@ select:focus, input:focus {
   background: rgba(245, 158, 11, 0.14);
   border: 1px solid rgba(245, 158, 11, 0.45);
   color: #fde68a;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
-  padding: 7px 9px;
+  padding: 8px 10px;
   border-radius: 10px;
   margin-bottom: 8px;
-  line-height: 1.35;
+  line-height: 1.4;
+}
+.alert-danger-box {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 8px 10px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  line-height: 1.4;
 }
 .candidates-bar {
   background: rgba(56, 189, 248, 0.10);
@@ -454,20 +501,20 @@ select:focus, input:focus {
 }
 .cand-chip:active { transform: scale(0.95); }
 
-/* Ruleta de código unificada (Captura + Mover/Renombrar Drive) */
+/* ==================== RULETA CILÍNDRICA UNIFICADA (PC + TÁCTIL + TECLADO AL TOCAR) ==================== */
 .wheel-drawer {
   background: #07070a;
-  border: 1px solid rgba(56, 189, 248, 0.34);
+  border: 1px solid rgba(56, 189, 248, 0.36);
   border-radius: 14px;
-  padding: 10px;
+  padding: 10px 10px 8px 10px;
   margin-bottom: 10px;
 }
 .wheel-grid {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 1fr;
+  grid-template-columns: 1.25fr 1fr 1.05fr;
   gap: 8px;
   align-items: center;
-  max-width: 340px;
+  max-width: 350px;
   margin-inline: auto;
 }
 .wheel-col-label {
@@ -479,25 +526,58 @@ select:focus, input:focus {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
-.wheel-drum-wrap { position: relative; height: 96px; }
+.wheel-col-shell {
+  background: linear-gradient(180deg, #0b0b10 0%, #14141d 50%, #0b0b10 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wheel-arrow-btn {
+  width: 100%;
+  height: 20px;
+  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  color: #7dd3fc;
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+.wheel-arrow-btn:hover { background: rgba(56, 189, 248, 0.18); color: #ffffff; }
+.wheel-arrow-btn:active { background: rgba(56, 189, 248, 0.3); }
+
+.wheel-drum-wrap {
+  position: relative;
+  height: 96px;
+}
 .wheel-drum-wrap::after {
   content: "";
   position: absolute;
-  left: 2px; right: 2px; top: 32px; height: 32px;
-  background: rgba(56, 189, 248, 0.09);
-  border-top: 1px solid rgba(56, 189, 248, 0.45);
-  border-bottom: 1px solid rgba(56, 189, 248, 0.45);
-  border-radius: 8px;
+  left: 3px; right: 3px; top: 32px; height: 32px;
+  background: rgba(56, 189, 248, 0.12);
+  border-top: 1px solid rgba(56, 189, 248, 0.55);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 7px;
   pointer-events: none;
 }
 .wheel-drum {
   height: 96px;
   overflow-y: scroll;
   scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
   scrollbar-width: none;
   cursor: grab;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 72%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 28%, black 72%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 74%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 74%, transparent 100%);
+}
+.wheel-drum.dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
 }
 .wheel-drum::-webkit-scrollbar { display: none; }
 .wheel-spacer { height: 32px; }
@@ -515,9 +595,33 @@ select:focus, input:focus {
 }
 .wheel-item.selected {
   color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 13.5px;
+  font-weight: 800;
   font-family: 'JetBrains Mono', 'Inter', sans-serif;
+}
+.wheel-inline-input {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 32px;
+  height: 32px;
+  width: calc(100% - 6px) !important;
+  padding: 0 4px !important;
+  text-align: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px !important;
+  font-weight: 800 !important;
+  background: #0c1724 !important;
+  color: #38bdf8 !important;
+  border: 1.5px solid #38bdf8 !important;
+  border-radius: 7px !important;
+  z-index: 25;
+}
+.wheel-hint {
+  text-align: center;
+  font-size: 10px;
+  color: #71717a;
+  margin-top: 6px;
 }
 
 /* Miniaturas, esqueleto instantáneo y 4 chips horizontales compactos */
@@ -793,6 +897,28 @@ select:focus, input:focus {
 }
 .map-locate-btn:active { transform: scale(0.92); }
 
+.map-legend-pill {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(9, 9, 11, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #e4e4e7;
+  pointer-events: none;
+}
+.ftth-sq-wrap {
+  background: transparent !important;
+  border: none !important;
+}
+
 .map-popup-sheet {
   display: none;
   position: absolute;
@@ -821,7 +947,7 @@ select:focus, input:focus {
 .ftth-map-label.pend { border-color: #fbbf24 !important; color: #fde68a !important; }
 .ftth-map-label::before { display: none !important; }
 
-/* ==================== PESTAÑA 3: LISTADO JERÁRQUICO POR TIPO ==================== */
+/* ==================== PESTAÑA 3: LISTADO (EMPALMES R.A. / NODOS + CERCANAS) ==================== */
 .excel-toolbar {
   display: flex;
   flex-direction: column;
@@ -850,6 +976,15 @@ select:focus, input:focus {
   background: #23232c;
   color: #38bdf8;
 }
+
+.cercanas-filter-bar {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  padding-top: 2px;
+  scrollbar-width: none;
+}
+.cercanas-filter-bar::-webkit-scrollbar { display: none; }
 
 .excel-table-wrap {
   background: var(--surface);
@@ -885,23 +1020,35 @@ select:focus, input:focus {
   background: #14141b;
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
 }
-.node-pills-scroll {
-  display: flex;
+.nodo-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 5px;
-  overflow-x: auto;
-  padding: 7px 11px;
-  background: #0d0d12;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  scrollbar-width: none;
+  padding: 7px 10px;
+  background: #0e0e14;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
 }
-.node-pills-scroll::-webkit-scrollbar { display: none; }
+.nodo-subtab-btn {
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #16161f;
+  color: #a1a1aa;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.nodo-subtab-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
 .node-pill-btn {
   flex: 0 0 auto;
-  padding: 4px 9px;
+  padding: 5px 10px;
   border-radius: 9999px;
   font-size: 11px;
   font-weight: 700;
-  font-family: 'JetBrains Mono', monospace;
   background: #1a1a22;
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #a1a1aa;
@@ -915,14 +1062,14 @@ select:focus, input:focus {
 
 .excel-head {
   display: grid;
-  grid-template-columns: 1.15fr 1.1fr 0.75fr;
-  padding: 9px 12px;
+  grid-template-columns: 1.12fr 1.18fr 0.7fr;
+  padding: 8px 12px;
   background: #18181f;
   border-bottom: 1px solid var(--border);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: #a1a1aa;
 }
 .excel-row-wrap {
@@ -932,7 +1079,7 @@ select:focus, input:focus {
 
 .excel-row {
   display: grid;
-  grid-template-columns: 1.15fr 1.1fr 0.75fr;
+  grid-template-columns: 1.12fr 1.18fr 0.7fr;
   align-items: center;
   padding: 10px 12px;
   cursor: pointer;
@@ -948,9 +1095,9 @@ select:focus, input:focus {
   align-items: center;
 }
 .ev-pill {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
-  padding: 2px 5px;
+  padding: 2px 4.5px;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -997,7 +1144,7 @@ select:focus, input:focus {
   display: block;
 }
 
-/* Modales generales y Visor Zoom Universal (pellizco + rueda + arrastre) */
+/* Modales y Visor Zoom Universal */
 .modal-overlay {
   display: none;
   position: fixed;
