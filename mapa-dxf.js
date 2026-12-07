@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.0 — MAPA-DXF.JS
-// Mapa pantalla completa (encuadre dinámico + PNOA IGN + botón 🎯)
-// y Compilador .DXF por streaming de 4 MB (soporta 450+ MB sin sobrescribir pueblos)
+// FTTH STUDIO PRO v4.1 — MAPA-DXF.JS
+// Mapa (CTO círculo, Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
+// y Compilador .DXF streaming seguro sin desfase CRLF (hasta 99-999)
 // ============================================================================
 
 let _leafletMap = null;
@@ -247,7 +247,6 @@ function refrescarMarcadoresMapa() {
     });
   });
 
-  // Muestra todos los elementos dentro de la pantalla (hasta 60 para fluidez total)
   const visibles = Array.from(vistos.values())
     .sort((a, b) => a.dist - b.dist)
     .slice(0, 60);
@@ -266,13 +265,27 @@ function refrescarMarcadoresMapa() {
     const colorStroke = esCompleto ? "#6ee7b7" : "#fde68a";
     const labelClass = esCompleto ? "ftth-map-label ok" : "ftth-map-label pend";
 
-    const marker = L.circleMarker([item.lat, item.lng], {
-      radius: zoom >= 17 ? 9 : 7,
-      color: colorStroke,
-      weight: 2.2,
-      fillColor: colorFill,
-      fillOpacity: 0.92
-    });
+    let marker;
+    if (item.tipo === "CTO") {
+      // CTO: círculo
+      marker = L.circleMarker([item.lat, item.lng], {
+        radius: zoom >= 17 ? 9 : 7,
+        color: colorStroke,
+        weight: 2.2,
+        fillColor: colorFill,
+        fillOpacity: 0.92
+      });
+    } else {
+      // Nodo, Empalme R.D. y Empalme R.A.: cuadrado con los mismos colores
+      const sz = zoom >= 17 ? 16 : 13;
+      const sqIcon = L.divIcon({
+        className: "ftth-sq-wrap",
+        html: `<div style="width:${sz}px;height:${sz}px;background:${colorFill};border:2.2px solid ${colorStroke};border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,0.75);"></div>`,
+        iconSize: [sz, sz],
+        iconAnchor: [sz / 2, sz / 2]
+      });
+      marker = L.marker([item.lat, item.lng], { icon: sqIcon });
+    }
 
     marker.bindTooltip(item.codigo, {
       permanent: mostrarEtiquetaFija,
@@ -295,12 +308,13 @@ function refrescarMarcadoresMapa() {
 function abrirPopupMapaElemento(item) {
   const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
   const esCompleto = Boolean(est && est.completo);
+  const tieneAlgunaFoto = Boolean(est && est.archivos && est.archivos.length > 0);
   const tipoTxt = etiquetaTipoElemento(item.tipo);
 
   let estadoTxt = "";
   if (esCompleto) {
     estadoTxt = `🟢 Completo (${est.hechas}/${est.total})`;
-  } else if (est && est.archivos && est.archivos.length > 0) {
+  } else if (tieneAlgunaFoto) {
     estadoTxt = `🟠 Pendiente (${est.hechas}/${est.total} · Faltan: ${(est.faltan || []).join(", ")})`;
   } else {
     const req = item.tipo === "CTO" ? 4 : 2;
@@ -327,6 +341,7 @@ function abrirPopupMapaElemento(item) {
   };
 
   const btnUsar = document.getElementById("mpBtnUsar");
+  btnUsar.textContent = tieneAlgunaFoto ? "📸 Completar" : "📸 Hacer fotos";
   btnUsar.onclick = () => {
     cerrarPopupMapa();
     if (typeof window.iniciarCompletarElemento === "function") {
@@ -334,12 +349,16 @@ function abrirPopupMapaElemento(item) {
     }
   };
 
+  const leg = document.getElementById("mapaLeyenda");
+  if (leg) leg.style.display = "none";
   document.getElementById("mapaPopupElemento").style.display = "block";
 }
 
 function cerrarPopupMapa() {
   const el = document.getElementById("mapaPopupElemento");
   if (el) el.style.display = "none";
+  const leg = document.getElementById("mapaLeyenda");
+  if (leg) leg.style.display = "flex";
 }
 
 async function buscarDireccionEnMapa() {
@@ -390,7 +409,7 @@ async function buscarDireccionEnMapa() {
   }
 }
 
-// ==================== COMPILADOR .DXF POR STREAMING (450+ MB, HUSO 30N -> WGS84) ====================
+// ==================== COMPILADOR .DXF STREAMING SEGURO (450+ MB, HUSO 30N -> WGS84) ====================
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
@@ -474,12 +493,13 @@ function esCapaCartograficaIgnorada(layerName) {
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
+// Normaliza CTOs hasta 99-999 (01..99 con 2 dígitos, 100..999 con 3 dígitos); Nodos y Empalmes hasta 99
 function normalizarCodigoDxfTolerante(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
   const pad2 = n => String(n).padStart(2, "0");
 
-  // 1) Empalme RD: E-24-02, E-24-2
+  // 1) Empalme RD: E-24-02, E-24-2 (01..99)
   let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -488,7 +508,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 2) Empalme RA: E-AGUI-01, E-AGUI-1
+  // 2) Empalme RA: E-AGUI-01, E-AGUI-1 (01..99)
   m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
@@ -497,7 +517,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 3) Nodo: NODO 01 .. NODO 99, N-05, N-5 (descarta N-332)
+  // 3) Nodo: NODO 01..99, N-05, N-5 (descarta N-332)
   m = padded.match(/(?:^|[^A-Z0-9-])(?:NODO|N)[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]);
@@ -506,12 +526,13 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 4) CTO: 20-02, 20-2, CTO 20-87 (tope 99-99)
-  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,2})(?=$|[^A-Z0-9-])/);
+  // 4) CTO: 20-02, 20-2, CTO 20-87, CTO 20-145 (01..99 en 2 dígitos, 100..999 en 3 dígitos)
+  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
-      return { tipo: "CTO", codigo: `${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
+      const cStr = n2 < 100 ? pad2(n2) : String(n2);
+      return { tipo: "CTO", codigo: `${pad2(n1)}-${cStr}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
 
@@ -521,17 +542,16 @@ function normalizarCodigoDxfTolerante(raw) {
 function pareceCodigoFtthMalFormado(token) {
   const t = String(token || "").trim().toUpperCase();
   if (!t || t.length > 18) return false;
-  if (/^NODO[\s-]*\d{1,3}$/.test(t)) return true;
-  if (/^N-\d{1,3}$/.test(t)) return true;
-  if (/^E-[A-Z0-9]{1,6}-\d{1,3}$/.test(t)) return true;
-  if (/^E-\d{1,3}$/.test(t)) return true;
-  if (/^CTO[\s-]*\d{1,3}-\d{1,3}$/.test(t)) return true;
+  if (/^NODO[\s-]*\d{1,4}$/.test(t)) return true;
+  if (/^N-\d{1,4}$/.test(t)) return true;
+  if (/^E-[A-Z0-9]{1,6}-\d{1,4}$/.test(t)) return true;
+  if (/^E-\d{1,4}$/.test(t)) return true;
+  if (/^CTO[\s-]*\d{1,3}-\d{1,4}$/.test(t)) return true;
   return false;
 }
 
 function inferirPuebloFijoDeArchivoDxf(fileName) {
   const base = normTexto(String(fileName || "").replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " "));
-  // Si es plano provincial completo, devuelve null para repartir cada elemento a su pueblo real sin sobrescribir
   if (base.includes("almeria") || base.includes("granada") || base.includes("red completa provincia")) {
     return null;
   }
@@ -543,12 +563,19 @@ function inferirPuebloFijoDeArchivoDxf(fileName) {
   return null;
 }
 
-// Lector streaming en bloques de 4 MB: soporta DXFs de 200-450 MB con <20 MB de RAM
+// Lector streaming de 4 MB inmune a cortes CRLF (\r\n) entre bloques y con diagnóstico si da 0 puntos
 async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   const nombreArchivo = file.name || "plano.dxf";
   const puebloFijo = inferirPuebloFijoDeArchivoDxf(nombreArchivo);
   const descartados = [];
   const descartadosSet = new Set();
+
+  // Comprobar si es un DXF Binario (AutoCAD Binary DXF)
+  const headBuf = await file.slice(0, 32).arrayBuffer();
+  const headStr = new TextDecoder("latin1").decode(headBuf);
+  if (headStr.indexOf("AutoCAD Binary DXF") === 0) {
+    throw new Error(`"${nombreArchivo}" es un DXF Binario. Guárdalo en AutoCAD como DXF ASCII (texto).`);
+  }
 
   let enSeccionEntities = false;
   let esperandoNombreSeccion = false;
@@ -558,10 +585,15 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let x10 = null, y20 = null, x11 = null, y21 = null;
 
   let codePendiente = null;
+  let primeraLinea = true;
+  let totalTextosEntities = 0;
+  let textosFueraRango = 0;
+  let muestraCoordFuera = null;
 
   function procesarEntidadActual() {
     if (!entTipo || !entTextParts.length) return;
     if (entTipo !== "TEXT" && entTipo !== "MTEXT" && entTipo !== "ATTRIB") return;
+    totalTextosEntities++;
     if (esCapaCartograficaIgnorada(entLayer)) return;
 
     const textoCompleto = limpiarTextoMtextDxf(entTextParts.join(""));
@@ -570,7 +602,13 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
     const useX = (x10 !== null && Math.abs(x10) > 1) ? x10 : x11;
     const useY = (y20 !== null && Math.abs(y20) > 1) ? y20 : y21;
     const wgs = convertirCoordsDxfAWgs84(useX, useY);
-    if (!wgs) return;
+    if (!wgs) {
+      textosFueraRango++;
+      if (!muestraCoordFuera && isFinite(useX) && isFinite(useY)) {
+        muestraCoordFuera = `X=${Math.round(useX)}, Y=${Math.round(useY)}`;
+      }
+      return;
+    }
 
     const trozos = textoCompleto.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
     for (let t = 0; t < trozos.length; t++) {
@@ -634,43 +672,58 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
     }
   }
 
-  const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB por bloque
+  function alimentarLinea(lineaRaw) {
+    let linea = lineaRaw.replace(/\r$/, "").trim();
+    if (primeraLinea) {
+      primeraLinea = false;
+      linea = linea.replace(/^\uFEFF/, "").trim();
+    }
+    if (codePendiente === null) {
+      codePendiente = linea;
+    } else {
+      procesarPar(codePendiente, linea);
+      codePendiente = null;
+    }
+  }
+
+  const CHUNK_SIZE = 4 * 1024 * 1024;
+  const decoder = new TextDecoder("utf-8");
   let offset = 0;
   let sobrante = "";
   const totalBytes = file.size || 1;
 
   while (offset < totalBytes) {
-    const slice = file.slice(offset, Math.min(offset + CHUNK_SIZE, totalBytes));
-    const txtChunk = await slice.text();
-    offset += CHUNK_SIZE;
+    const fin = Math.min(offset + CHUNK_SIZE, totalBytes);
+    const buf = await file.slice(offset, fin).arrayBuffer();
+    const esUltimo = fin >= totalBytes;
+    const txtChunk = decoder.decode(buf, { stream: !esUltimo });
+    offset = fin;
 
     const combinado = sobrante + txtChunk;
-    const lineas = combinado.split(/\r\n|\n|\r/);
-    sobrante = offset < totalBytes ? (lineas.pop() || "") : "";
+    // Dividir SOLO por '\n': evita que un corte entre '\r' y '\n' genere líneas fantasma
+    const lineas = combinado.split("\n");
+    sobrante = esUltimo ? "" : (lineas.pop() || "");
 
     for (let i = 0; i < lineas.length; i++) {
-      const linea = lineas[i].trim();
-      if (codePendiente === null) {
-        codePendiente = linea;
-      } else {
-        procesarPar(codePendiente, linea);
-        codePendiente = null;
+      if (esUltimo && i === lineas.length - 1 && lineas[i].trim() === "" && codePendiente === null) {
+        continue;
       }
+      alimentarLinea(lineas[i]);
     }
 
     if (typeof onProgress === "function") {
       onProgress(Math.min(99, Math.round((offset / totalBytes) * 100)));
     }
-    // Ceder turno al hilo de UI para que el navegador no se congele en planos de 450 MB
     await new Promise(r => setTimeout(r, 0));
   }
 
-  if (sobrante && codePendiente !== null) {
-    procesarPar(codePendiente, sobrante.trim());
-  }
+  if (sobrante.trim() !== "") alimentarLinea(sobrante);
   if (enSeccionEntities) procesarEntidadActual();
 
-  return { descartados };
+  return {
+    descartados,
+    diagnostico: { totalTextosEntities, textosFueraRango, muestraCoordFuera }
+  };
 }
 
 async function compilarArchivosDxfSeleccionados(event) {
@@ -687,6 +740,9 @@ async function compilarArchivosDxfSeleccionados(event) {
   const porPueblo = {};
   const todosDescartados = [];
   let totalValidos = 0;
+  let diagTextos = 0;
+  let diagFuera = 0;
+  let diagMuestra = null;
 
   try {
     for (let fIdx = 0; fIdx < files.length; fIdx++) {
@@ -696,6 +752,11 @@ async function compilarArchivosDxfSeleccionados(event) {
         estadoEl.textContent = `Analizando (${fIdx + 1}/${files.length}) ${file.name} · ${pct}%...`;
       });
       if (resFile.descartados.length) todosDescartados.push(...resFile.descartados);
+      if (resFile.diagnostico) {
+        diagTextos += resFile.diagnostico.totalTextosEntities;
+        diagFuera += resFile.diagnostico.textosFueraRango;
+        if (!diagMuestra && resFile.diagnostico.muestraCoordFuera) diagMuestra = resFile.diagnostico.muestraCoordFuera;
+      }
     }
 
     Object.keys(porPueblo).forEach(p => {
@@ -711,7 +772,13 @@ async function compilarArchivosDxfSeleccionados(event) {
 
     if (totalValidos === 0) {
       estadoEl.style.color = "#f87171";
-      estadoEl.textContent = "No se encontró ningún elemento válido (N-XX, XX-XX, E-XX-XX, E-PREF-XX) con coordenadas UTM 30N.";
+      let detalle = "";
+      if (diagTextos === 0) {
+        detalle = " (0 textos en ENTITIES: revisa si las etiquetas están dentro de bloques o si el archivo está vacío).";
+      } else if (diagFuera > 0) {
+        detalle = ` (leídos ${diagTextos} textos, pero ${diagFuera} fuera de UTM 30N; ej. ${diagMuestra || "coordenadas locales"}).`;
+      }
+      estadoEl.textContent = "No se encontró ningún elemento válido (N-XX, XX-XX/XXX, E-XX-XX, E-PREF-XX) en UTM 30N" + detalle;
       return;
     }
 
