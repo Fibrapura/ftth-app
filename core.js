@@ -1,10 +1,10 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.0 — CORE.JS
-// Red (/exec + fallback), PINs, Catálogo Oficial, IndexedDB, EXIF, GPS y Zoom
+// FTTH STUDIO PRO v4.1 — CORE.JS
+// Red (/exec + fallback), PINs, Catálogo Oficial, CTO 99-999, EXIF, GPS y Zoom
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
-const EXEC_URL_REV = "v4.0";
+const EXEC_URL_REV = "v4.1";
 
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
   localStorage.removeItem("ftth_script_url");
@@ -64,6 +64,8 @@ window.FTTH_STATE = {
     panOriginY: 0,
     swipeStartX: 0,
     dragging: false,
+    movedDuringDrag: false,
+    justDragged: false,
     lastTapTs: 0,
     inited: false
   },
@@ -107,12 +109,12 @@ function vibrarCorto(ms = 28) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
 }
 
-// ==================== REGLAMENTO ESTRICTO DE CÓDIGOS (HASTA 99-99) ====================
+// ==================== REGLAMENTO ESTRICTO DE CÓDIGOS (CTO 99-999, RESTO 99) ====================
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
 
-  // 1) Empalme RD: E-XX-XX
+  // 1) Empalme RD: E-XX-XX (01..99)
   let m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -121,7 +123,7 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 2) Empalme RA: E-<PREFIJO_OFICIAL>-XX
+  // 2) Empalme RA: E-<PREFIJO_OFICIAL>-XX (01..99)
   m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*([A-Z]{3,4})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
@@ -130,16 +132,18 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 3) CTO: XX-XX
-  m = padded.match(/(?:^|[^A-Z0-9-])(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
+  // 3) CTO: XX-XX (01..99) o XX-XXX (100..999)
+  m = padded.match(/(?:^|[^A-Z0-9-])(\d{2})\s*-\s*(\d{2,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
+    const ok2 = m[2].length === 2 && n2 >= 1 && n2 <= 99;
+    const ok3 = m[2].length === 3 && n2 >= 100 && n2 <= 999;
+    if (n1 >= 1 && n1 <= 99 && (ok2 || ok3)) {
       return { tipo: "CTO", codigo: `${m[1]}-${m[2]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
 
-  // 4) Nodo: N-XX
+  // 4) Nodo: N-XX (01..99)
   m = padded.match(/(?:^|[^A-Z0-9-])N\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]);
@@ -158,6 +162,13 @@ function etiquetaTipoElemento(tipo) {
   return "CTO";
 }
 
+function textoConArticuloElemento(tipo, codigo) {
+  if (tipo === "EMPALME_RD") return `el Empalme RD ${codigo}`;
+  if (tipo === "EMPALME_RA") return `el Empalme RA ${codigo}`;
+  if (tipo === "NODO") return `el Nodo ${codigo}`;
+  return `la CTO ${codigo}`;
+}
+
 function textoMoverElemento(tipo) {
   if (tipo === "EMPALME_RD" || tipo === "EMPALME_RA") return "Mover a otro Empalme";
   if (tipo === "NODO") return "Mover a otro Nodo";
@@ -166,14 +177,20 @@ function textoMoverElemento(tipo) {
 
 function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
   const n = String(Math.max(1, Math.min(99, Number(numNodo) || 1))).padStart(2, "0");
-  const c = String(Math.max(1, Math.min(99, Number(numCaja) || 1))).padStart(2, "0");
   if (tipo === "NODO") return `N-${n}`;
-  if (tipo === "EMPALME_RD") return `E-${n}-${c}`;
+  if (tipo === "EMPALME_RD") {
+    const c = String(Math.max(1, Math.min(99, Number(numCaja) || 1))).padStart(2, "0");
+    return `E-${n}-${c}`;
+  }
   if (tipo === "EMPALME_RA") {
+    const c = String(Math.max(1, Math.min(99, Number(numCaja) || 1))).padStart(2, "0");
     const pref = PREFIJOS_OFICIALES.includes(prefijoRA) ? prefijoRA : "VPLA";
     return `E-${pref}-${c}`;
   }
-  return `${n}-${c}`;
+  // CTO: 01..99 (2 dígitos), 100..999 (3 dígitos)
+  const cNum = Math.max(1, Math.min(999, Number(numCaja) || 1));
+  const cStr = cNum < 100 ? String(cNum).padStart(2, "0") : String(cNum);
+  return `${n}-${cStr}`;
 }
 
 // ==================== CATÁLOGO OFICIAL DE PUEBLOS (SIN "OTROS") ====================
@@ -258,7 +275,6 @@ function obtenerProvinciaDePueblo(nombrePueblo) {
   return found && found.provincia ? found.provincia : "Almería";
 }
 
-// Mantiene cerrado el catálogo a los 20 pueblos oficiales (nunca crea categoría "Otros")
 function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
@@ -432,9 +448,12 @@ async function apiPost(payloadObj, timeoutMs = 35000) {
 // ==================== PIN EQUIPO Y PUERTA DESARROLLADOR ====================
 function actualizarBadgeConexion(texto, ok) {
   const el = document.getElementById("badgeEstadoConexion");
-  if (!el) return;
-  el.textContent = texto;
-  el.style.color = ok ? "#34d399" : "#fbbf24";
+  const dot = document.getElementById("dotEstadoConexion");
+  if (dot) dot.style.backgroundColor = ok ? "#34d399" : "#fbbf24";
+  if (el) {
+    el.textContent = ok ? "Ajustes" : (texto || "Sin red");
+    el.style.color = ok ? "#f4f4f5" : "#fbbf24";
+  }
 }
 
 function mostrarModalPin(msgError) {
@@ -473,7 +492,7 @@ async function enviarPinDesbloqueo() {
     fusionarPueblosEnCatalogo();
 
     document.getElementById("pinModal").style.display = "none";
-    actualizarBadgeConexion("Drive ✓", true);
+    actualizarBadgeConexion("Ajustes", true);
     if (typeof window.onAppDesbloqueada === "function") window.onAppDesbloqueada(res);
   } catch (err) {
     let msg = err.message || "Error de conexión.";
@@ -695,6 +714,12 @@ function distanciaMetros(lat1, lng1, lat2, lng2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function formatearDistanciaHumana(metros) {
+  if (typeof metros !== "number" || !isFinite(metros)) return "";
+  if (metros >= 1000) return `${(metros / 1000).toFixed(1).replace(".", ",")} km`;
+  return `${Math.round(metros)} m`;
+}
+
 function iniciarGpsVivo() {
   if (!navigator.geolocation) {
     const txt = document.getElementById("gpsLiveText");
@@ -845,7 +870,7 @@ function cerrarFlotantes(exceptMenuId) {
   }
 }
 
-// ==================== VISOR ZOOM UNIVERSAL (PELLIZCO + RUEDA + ARRASTRE + SWIPE 1X) ====================
+// ==================== VISOR ZOOM UNIVERSAL (NO CIERRA AL SOLTAR ARRASTRE) ====================
 function aplicarTransformZoom() {
   const z = FTTH_STATE.zoom;
   const img = document.getElementById("zoomImg");
@@ -888,6 +913,18 @@ function iniciarEventosZoomUniversal() {
 
   const dist2 = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
+  // Clicar/soltar sobre la foto NUNCA cierra el zoom
+  img.addEventListener("click", e => e.stopPropagation());
+
+  // Clicar fuera de la foto (fondo negro) cierra SOLO si no acabas de arrastrar
+  vp.addEventListener("click", e => {
+    if (z.justDragged) {
+      z.justDragged = false;
+      return;
+    }
+    if (e.target === vp) cerrarZoom();
+  });
+
   // Rueda del ratón en PC (zoom fluido)
   vp.addEventListener("wheel", e => {
     e.preventDefault();
@@ -907,7 +944,9 @@ function iniciarEventosZoomUniversal() {
   img.addEventListener("mousedown", e => {
     if (z.scale <= 1) return;
     e.preventDefault();
+    e.stopPropagation();
     z.dragging = true;
+    z.movedDuringDrag = false;
     z.panStartX = e.clientX;
     z.panStartY = e.clientY;
     z.panOriginX = z.tx;
@@ -917,8 +956,11 @@ function iniciarEventosZoomUniversal() {
 
   window.addEventListener("mousemove", e => {
     if (!z.dragging) return;
-    z.tx = z.panOriginX + (e.clientX - z.panStartX);
-    z.ty = z.panOriginY + (e.clientY - z.panStartY);
+    const dx = e.clientX - z.panStartX;
+    const dy = e.clientY - z.panStartY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) z.movedDuringDrag = true;
+    z.tx = z.panOriginX + dx;
+    z.ty = z.panOriginY + dy;
     aplicarTransformZoom();
   });
 
@@ -926,6 +968,11 @@ function iniciarEventosZoomUniversal() {
     if (!z.dragging) return;
     z.dragging = false;
     img.classList.remove("dragging");
+    if (z.movedDuringDrag) {
+      z.justDragged = true;
+      setTimeout(() => { z.justDragged = false; }, 140);
+    }
+    z.movedDuringDrag = false;
   });
 
   // Táctil móvil: pellizco (2 dedos), pan (1 dedo en >1x), swipe (1 dedo en 1x) y doble toque
@@ -934,6 +981,7 @@ function iniciarEventosZoomUniversal() {
       e.preventDefault();
       z.pinchStartDist = dist2(e.touches[0], e.touches[1]);
       z.pinchStartScale = z.scale;
+      z.justDragged = true;
     } else if (e.touches.length === 1) {
       const t = e.touches[0];
       const now = Date.now();
@@ -949,6 +997,7 @@ function iniciarEventosZoomUniversal() {
       z.panStartY = t.clientY;
       z.panOriginX = z.tx;
       z.panOriginY = z.ty;
+      z.movedDuringDrag = false;
     }
   }, { passive: false });
 
@@ -957,18 +1006,29 @@ function iniciarEventosZoomUniversal() {
       e.preventDefault();
       const d = dist2(e.touches[0], e.touches[1]);
       z.scale = Math.max(1, Math.min(5, z.pinchStartScale * (d / z.pinchStartDist)));
+      z.justDragged = true;
       aplicarTransformZoom();
     } else if (e.touches.length === 1 && z.scale > 1) {
       e.preventDefault();
       const t = e.touches[0];
-      z.tx = z.panOriginX + (t.clientX - z.panStartX);
-      z.ty = z.panOriginY + (t.clientY - z.panStartY);
+      const dx = t.clientX - z.panStartX;
+      const dy = t.clientY - z.panStartY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) z.movedDuringDrag = true;
+      z.tx = z.panOriginX + dx;
+      z.ty = z.panOriginY + dy;
       aplicarTransformZoom();
     }
   }, { passive: false });
 
   vp.addEventListener("touchend", e => {
     if (e.touches.length < 2) z.pinchStartDist = 0;
+    if (z.movedDuringDrag) {
+      z.justDragged = true;
+      setTimeout(() => { z.justDragged = false; }, 160);
+      z.movedDuringDrag = false;
+    } else if (z.justDragged && e.touches.length === 0) {
+      setTimeout(() => { z.justDragged = false; }, 160);
+    }
     if (e.touches.length === 0 && e.changedTouches.length === 1 && z.scale === 1) {
       const dx = e.changedTouches[0].clientX - z.swipeStartX;
       if (Math.abs(dx) > 52) navegarZoom(dx < 0 ? 1 : -1);
@@ -1036,8 +1096,8 @@ window.handleAndroidBack = function () {
   }
   const modales = [
     "pinAdminModal", "ajustesModal", "confirmarSubidaModal",
-    "confirmarRestaurarModal", "historialModal", "potenciaModal",
-    "addFotoModal", "fotosDriveModal", "moverFotoModal"
+    "confirmarRestaurarModal", "avisoCambioCompletarModal", "historialModal",
+    "potenciaModal", "addFotoModal", "fotosDriveModal", "moverFotoModal"
   ];
   for (const id of modales) {
     const el = document.getElementById(id);
@@ -1048,7 +1108,7 @@ window.handleAndroidBack = function () {
   }
   const mp = document.getElementById("mapaPopupElemento");
   if (mp && mp.style.display === "block") {
-    mp.style.display = "none";
+    cerrarPopupMapa();
     return "HANDLED";
   }
   if (FTTH_STATE.tabActual !== "rafaga" && typeof window.cambiarTab === "function") {
@@ -1061,7 +1121,7 @@ window.handleAndroidBack = function () {
 // ==================== DETECCIÓN DE CONEXIÓN Y SERVICE WORKER ====================
 window.addEventListener("online", () => {
   FTTH_STATE.online = true;
-  actualizarBadgeConexion("Drive ✓", true);
+  actualizarBadgeConexion("Ajustes", true);
   if (typeof window.onRedRecuperada === "function") window.onRedRecuperada();
 });
 
