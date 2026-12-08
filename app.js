@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.1 — APP.JS
-// OCR paralelo rápido, CTO 99-999, ruleta PC/táctil + edición directa al tocar,
-// pre-check instantáneo de Drive, Listado 2 bloques + buscador y puente APK v4
+// FTTH STUDIO PRO v4.2 — APP.JS
+// OCR en lotes (x4), ruleta.js 3D, CTO XX-XX(X), anti-duplicados dHash,
+// fusión automática al editar, Listado 3 estados + buscador y Atrás real
 // ============================================================================
 
 const APP_DATA = {
@@ -24,16 +24,17 @@ const APP_DATA = {
   confirmacionPendiente: null,
   colaOffline: [],
   historial: [],
+  navStack: [],
   ultimoRefreshGpsListado: 0,
   listado: {
     pueblo: localStorage.getItem("ftth_last_pueblo") || "Águilas",
     provincia: localStorage.getItem("ftth_last_prov") || "Murcia",
     orden: "NODO",
-    ocultarCompletados: false,
+    filtroEstado: "TODAS", // TODAS | PENDIENTES | COMPLETADAS
     busqueda: "",
-    nivel: "ROOT",
+    nivel: "ROOT",         // ROOT | RA | NODOS | NODO_DETALLE
     nodoSeleccionado: null,
-    tabNodo: "CTO",
+    tabNodo: null,         // null (deseleccionado) | "CTO" | "EMPALME_RD"
     filtroCercanas: "TODAS",
     expandidoCodigo: null
   },
@@ -152,15 +153,129 @@ window.onRedRecuperada = function () {
   }
 };
 
+window.hayRuletaAbierta = function () {
+  return Boolean(APP_DATA.ruletaAbiertaCardId);
+};
+
 window.onCerrarRuletasCabecera = function () {
   if (APP_DATA.ruletaAbiertaCardId) {
+    const cid = APP_DATA.ruletaAbiertaCardId;
     APP_DATA.ruletaAbiertaCardId = null;
-    renderTarjetas();
+    // Al cerrar la ruleta, unificar si el código elegido ya existe en otra tarjeta del mismo pueblo
+    fusionarTarjetasDuplicadasSiCorresponde(cid);
+    guardarSesionYRender();
+    programarPrecheckDuplicadosDrive(400);
   }
 };
 
+// ==================== PILA DE NAVEGACIÓN REAL (BOTÓN ATRÁS EN TODA LA APP) ====================
+function capturarEstadoNavActual() {
+  return {
+    tab: FTTH_STATE.tabActual,
+    orden: APP_DATA.listado.orden,
+    nivel: APP_DATA.listado.nivel,
+    nodoSeleccionado: APP_DATA.listado.nodoSeleccionado,
+    tabNodo: APP_DATA.listado.tabNodo
+  };
+}
+
+function sonEstadosNavIguales(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.tab === b.tab &&
+    a.orden === b.orden &&
+    a.nivel === b.nivel &&
+    a.nodoSeleccionado === b.nodoSeleccionado &&
+    a.tabNodo === b.tabNodo
+  );
+}
+
+function guardarPasoEnPilaNav() {
+  const actual = capturarEstadoNavActual();
+  const ultimo = APP_DATA.navStack[APP_DATA.navStack.length - 1];
+  if (!sonEstadosNavIguales(actual, ultimo)) {
+    APP_DATA.navStack.push(actual);
+    if (APP_DATA.navStack.length > 40) APP_DATA.navStack.shift();
+    if (typeof registrarPasoHistorialNavegador === "function") {
+      registrarPasoHistorialNavegador();
+    }
+  }
+}
+
+function aplicarEstadoNav(st) {
+  if (!st) return;
+  APP_DATA.listado.orden = st.orden || "NODO";
+  APP_DATA.listado.nivel = st.nivel || "ROOT";
+  APP_DATA.listado.nodoSeleccionado = st.nodoSeleccionado || null;
+  APP_DATA.listado.tabNodo = st.tabNodo || null;
+  APP_DATA.listado.expandidoCodigo = null;
+
+  document.getElementById("btnOrdenNodo")?.classList.toggle("active", APP_DATA.listado.orden === "NODO");
+  document.getElementById("btnOrdenCerca")?.classList.toggle("active", APP_DATA.listado.orden === "CERCA");
+  const col3 = document.getElementById("col3HeaderListado");
+  if (col3) col3.textContent = APP_DATA.listado.orden === "CERCA" ? "Dist." : "Nodo";
+
+  cambiarTab(st.tab || "rafaga", true);
+  if (FTTH_STATE.tabActual === "listado") renderListadoExcel();
+}
+
+window.retrocederPasoApp = function () {
+  // Si estás buscando en Listado, el primer Atrás limpia la búsqueda
+  if (FTTH_STATE.tabActual === "listado" && APP_DATA.listado.busqueda) {
+    APP_DATA.listado.busqueda = "";
+    const inp = document.getElementById("inputBuscarListado");
+    if (inp) inp.value = "";
+    renderListadoExcel();
+    return true;
+  }
+
+  // Retroceder al paso exacto anterior de la pila
+  if (APP_DATA.navStack.length > 0) {
+    const prev = APP_DATA.navStack.pop();
+    aplicarEstadoNav(prev);
+    return true;
+  }
+
+  // Fallback jerárquico por si entraste directo sin pila
+  if (FTTH_STATE.tabActual === "listado") {
+    if (APP_DATA.listado.orden === "CERCA") {
+      APP_DATA.listado.orden = "NODO";
+      document.getElementById("btnOrdenNodo")?.classList.add("active");
+      document.getElementById("btnOrdenCerca")?.classList.remove("active");
+      renderListadoExcel();
+      return true;
+    }
+    if (APP_DATA.listado.nivel === "NODO_DETALLE") {
+      if (APP_DATA.listado.tabNodo !== null) {
+        APP_DATA.listado.tabNodo = null;
+        renderListadoExcel();
+        return true;
+      }
+      APP_DATA.listado.nivel = "NODOS";
+      APP_DATA.listado.nodoSeleccionado = null;
+      renderListadoExcel();
+      return true;
+    }
+    if (APP_DATA.listado.nivel === "NODOS" || APP_DATA.listado.nivel === "RA") {
+      APP_DATA.listado.nivel = "ROOT";
+      renderListadoExcel();
+      return true;
+    }
+  }
+
+  if (FTTH_STATE.tabActual !== "rafaga") {
+    cambiarTab("rafaga", true);
+    return true;
+  }
+  return false;
+};
+
 // ==================== NAVEGACIÓN 3 PESTAÑAS ====================
-function cambiarTab(tab) {
+function cambiarTab(tab, omitirHistorial = false) {
+  if (!omitirHistorial && FTTH_STATE.tabActual !== tab) {
+    guardarPasoEnPilaNav();
+  }
+
   FTTH_STATE.tabActual = tab;
   document.body.classList.toggle("mode-mapa", tab === "mapa");
 
@@ -310,7 +425,8 @@ window.onAndroidNativePhoto = async function (payloadJson) {
       dateMs: data.dateMs || Date.now(),
       hasExifDate: Boolean(data.dateMs),
       hasCameraMeta: true,
-      fileName: fileFake.name
+      fileName: fileFake.name,
+      fileSize: blob.size
     };
     await procesarListaDeArchivos([fileFake], "ARCHIVO_VISTA", vista, [exifOverride]);
   } catch (err) {
@@ -334,7 +450,7 @@ function abrirModalAddFotoEnCaja(cardId) {
   if (!card) return;
   APP_DATA.activeCardId = cardId;
   APP_DATA.addFotoCtx = { mode: "CARD", cardId };
-  document.getElementById("tituloAddFotoModal").textContent = `➕ Añadir a ${etiquetaTipoElemento(card.tipo)} ${card.codigo || "Sin código"}`;
+  document.getElementById("tituloAddFotoModal").textContent = `➕ Añadir a ${formatearTituloElemento(card.tipo, card.codigo)}`;
   document.getElementById("subtituloAddFotoModal").textContent = "En Galería puedes seleccionar 1 o varias fotos a la vez:";
   document.getElementById("addFotoModal").style.display = "flex";
 }
@@ -346,7 +462,7 @@ function anadirOtraFotoMismaVista(cardId, vista) {
   APP_DATA.activeCardId = cardId;
   APP_DATA.addFotoCtx = { mode: "EXTRA_VISTA", cardId, vista };
   document.getElementById("tituloAddFotoModal").textContent = `➕ Añadir otra ${vista}`;
-  document.getElementById("subtituloAddFotoModal").textContent = `Para ${etiquetaTipoElemento(card.tipo)} ${card.codigo || "Sin código"}:`;
+  document.getElementById("subtituloAddFotoModal").textContent = `Para ${formatearTituloElemento(card.tipo, card.codigo)}:`;
   document.getElementById("addFotoModal").style.display = "flex";
 }
 
@@ -428,7 +544,7 @@ function elegirOpcionPotencia(opcion) {
   }
 }
 
-// ==================== CREACIÓN DE TARJETAS E INSERCIÓN INSTANTÁNEA PROGRESIVA ====================
+// ==================== CREACIÓN DE TARJETAS, ANTI-DUPLICADOS E INSERCIÓN INSTANTÁNEA ====================
 function crearTarjetaNueva(opts = {}) {
   const tipo = opts.tipo || "CTO";
   const numNodo = opts.numNodo || 1;
@@ -486,6 +602,31 @@ function asegurarBlobUrl(blobId, blob) {
   const url = URL.createObjectURL(blob);
   APP_DATA.blobUrls.set(blobId, url);
   return url;
+}
+
+function esFotoDuplicadaEnSesion(fotoNueva, excluirId) {
+  for (const c of APP_DATA.cards) {
+    for (const f of c.fotos) {
+      if (f.id === excluirId || f.cargando) continue;
+      // 1) Coincidencia exacta de archivo (nombre + tamaño + fecha)
+      if (
+        fotoNueva.fileName &&
+        f.fileName === fotoNueva.fileName &&
+        fotoNueva.fileSize > 0 &&
+        f.fileSize === fotoNueva.fileSize &&
+        Math.abs((f.dateMs || 0) - (fotoNueva.dateMs || 0)) <= 2000
+      ) {
+        return true;
+      }
+      // 2) Huella visual dHash casi idéntica (<= 3 bits de 64)
+      if (fotoNueva.dHash && f.dHash && typeof distanciaHammingHex === "function") {
+        if (distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 3) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 async function archivosSeleccionados(event, origen) {
@@ -551,6 +692,8 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       dateMs: file.lastModified || Date.now(),
       hasExifDate: false,
       fileName: file.name || "",
+      fileSize: file.size || 0,
+      dHash: "",
       esBorrosa: false,
       ocrEstado: "pendiente",
       ocrCodigo: null,
@@ -570,6 +713,8 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
   const fotosListas = [];
+  let duplicadasOmitidas = 0;
+
   for (let i = 0; i < placeholders.length; i++) {
     const { file, fotoObj, exifOverride } = placeholders[i];
     if (hint) hint.textContent = `⏳ Preparando ${i + 1}/${placeholders.length}...`;
@@ -582,7 +727,22 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       }
 
       const compDrive = await comprimirImagen(file, 1280, 0.72, false);
-      const compOcr = await comprimirImagen(file, 768, 0.70, true);
+
+      // Comprobar foto repetida antes de guardarla en IDB
+      fotoObj.fileName = exif.fileName || fotoObj.fileName;
+      fotoObj.fileSize = exif.fileSize || file.size || 0;
+      fotoObj.dateMs = exif.dateMs;
+      fotoObj.dHash = compDrive.dHash || "";
+
+      if (esFotoDuplicadaEnSesion(fotoObj, fotoObj.id)) {
+        duplicadasOmitidas++;
+        const locDup = buscarFotoEnTarjetas(fotoObj.id);
+        if (locDup) locDup.card.fotos = locDup.card.fotos.filter(x => x.id !== fotoObj.id);
+        renderTarjetas();
+        continue;
+      }
+
+      const compOcr = await comprimirImagen(file, 720, 0.68, true);
 
       const blobId = generarUid("blob");
       await idbSet("blobs", blobId, compDrive.blob);
@@ -591,9 +751,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       fotoObj.blobId = blobId;
       fotoObj.lat = exif.lat;
       fotoObj.lng = exif.lng;
-      fotoObj.dateMs = exif.dateMs;
       fotoObj.hasExifDate = Boolean(exif.hasExifDate);
-      fotoObj.fileName = exif.fileName || fotoObj.fileName;
       fotoObj.esBorrosa = compDrive.blurScore < 35;
       fotoObj.ocrBase64Temp = compOcr.base64;
       fotoObj.cargando = false;
@@ -615,13 +773,16 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     await new Promise(r => setTimeout(r, 0));
   }
 
+  if (duplicadasOmitidas > 0) {
+    mostrarToast(`⚠️ ${duplicadasOmitidas} foto(s) duplicada(s) omitida(s) (ya estaban cargadas)`, 3600);
+  }
+
   if (esPaqueteLibre && fotosListas.length > 0) {
     repartirPaquetePorGpsYHora(cardAterrizaje, fotosListas);
   }
 
   APP_DATA.cards = APP_DATA.cards.filter(c =>
     c.fotos.length > 0 ||
-    c.id === APP_DATA.activeCardId ||
     (APP_DATA.modoCompletar && APP_DATA.modoCompletar.cardId === c.id)
   );
   APP_DATA.cards.forEach(c => evaluarCruceDxfDeTarjeta(c));
@@ -629,12 +790,16 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   await guardarSnapshotHistorial();
   await guardarSesionYRender();
 
-  const jobs = fotosListas.map(f => ({
-    fotoId: f.id,
-    origen,
-    esPaquete: esPaqueteLibre || esMultiEnCaja
-  }));
-  encolarFotosParaOcr(jobs);
+  if (fotosListas.length > 0) {
+    const jobs = fotosListas.map(f => ({
+      fotoId: f.id,
+      origen,
+      esPaquete: esPaqueteLibre || esMultiEnCaja
+    }));
+    encolarFotosParaOcr(jobs);
+  } else if (hint) {
+    hint.textContent = "OCR listo";
+  }
 }
 
 function completarGpsYPuebloDeCard(card, fotoObj) {
@@ -654,7 +819,7 @@ function completarGpsYPuebloDeCard(card, fotoObj) {
 }
 
 function reubicarFotoSueltaPorGpsYHora(cardActual, fotoObj) {
-  const otrasFotos = cardActual.fotos.filter(f => f.id !== fotoObj.id);
+  const otrasFotos = cardActual.fotos.filter(f => f.id !== fotoObj.id && !f.cargando);
   if (otrasFotos.length === 0) {
     completarGpsYPuebloDeCard(cardActual, fotoObj);
     evaluarCruceDxfDeTarjeta(cardActual);
@@ -682,6 +847,7 @@ function reubicarFotoSueltaPorGpsYHora(cardActual, fotoObj) {
   }
 }
 
+// Ahora también comprueba si encaja por GPS/hora con tarjetas YA existentes en pantalla
 function repartirPaquetePorGpsYHora(cardContenedor, fotosLote) {
   const loteIds = new Set(fotosLote.map(f => f.id));
   cardContenedor.fotos = cardContenedor.fotos.filter(f => !loteIds.has(f.id));
@@ -702,33 +868,39 @@ function repartirPaquetePorGpsYHora(cardContenedor, fotosLote) {
     ordenadas.sort((a, b) => (a.fileName || "").localeCompare(b.fileName || "", undefined, { numeric: true }));
   }
 
-  const tarjetasLote = [];
   const encajaEn = (card, f) => {
     const ref = card.fotos[card.fotos.length - 1];
     if (!ref) return true;
-    if (f.lat !== null && ref.lat !== null && distanciaMetros(f.lat, f.lng, ref.lat, ref.lng) > 25) return false;
-    if (f.hasExifDate && ref.hasExifDate && Math.abs(f.dateMs - ref.dateMs) > 4 * 60000) return false;
+    const ambosGps = f.lat !== null && ref.lat !== null;
+    const ambosExif = f.hasExifDate && ref.hasExifDate;
+    if (ambosGps && distanciaMetros(f.lat, f.lng, ref.lat, ref.lng) > 25) return false;
+    if (ambosExif && Math.abs(f.dateMs - ref.dateMs) > 4 * 60000) return false;
+    // Si no hay GPS ni fecha EXIF real en la foto nueva, no mezclar con tarjetas antiguas ya creadas antes
+    if (!ambosGps && !ambosExif && !card._esDeEsteLote) return false;
     return true;
   };
 
   for (const f of ordenadas) {
     let dest = null;
-    for (let i = tarjetasLote.length - 1; i >= 0; i--) {
-      if (encajaEn(tarjetasLote[i], f)) { dest = tarjetasLote[i]; break; }
+    for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
+      const c = APP_DATA.cards[i];
+      if (c.bloqueadaCompletar || c.separadaManual) continue;
+      if (encajaEn(c, f)) { dest = c; break; }
     }
     if (!dest) {
       dest = crearTarjetaNueva({ lat: f.lat, lng: f.lng });
-      tarjetasLote.push(dest);
+      dest._esDeEsteLote = true;
+      APP_DATA.cards.push(dest);
     }
     dest.fotos.push(f);
     completarGpsYPuebloDeCard(dest, f);
   }
 
-  APP_DATA.cards.push(...tarjetasLote);
-  if (tarjetasLote.length > 0) APP_DATA.activeCardId = tarjetasLote[tarjetasLote.length - 1].id;
+  APP_DATA.cards.forEach(c => { delete c._esDeEsteLote; });
+  if (APP_DATA.cards.length > 0) APP_DATA.activeCardId = APP_DATA.cards[APP_DATA.cards.length - 1].id;
 }
 
-// ==================== MOTOR OCR RÁPIDO EN PARALELO (3 WORKERS) ====================
+// ==================== MOTOR OCR RÁPIDO EN LOTES (ML KIT + GEMINI x4 POR LLAMADA) ====================
 function llamarMlKitNativo(base64) {
   return new Promise(resolve => {
     if (!window.AndroidFTTH || typeof window.AndroidFTTH.ocrBase64 !== "function") {
@@ -788,153 +960,253 @@ async function procesarColaOcr() {
   if (APP_DATA.ocrRunning) return;
   APP_DATA.ocrRunning = true;
   const hint = document.getElementById("ocrStatusHint");
-  let completadas = 0;
+  const tieneMlKit = Boolean(window.AndroidFTTH && typeof window.AndroidFTTH.ocrBase64 === "function");
   let primerErrorMostrado = false;
+  let ultimoTiempoMs = 0;
 
-  const ejecutarTrabajo = async (job) => {
-    const found = buscarFotoEnTarjetas(job.fotoId);
-    if (!found) return;
-    const { card, foto } = found;
-    if (foto.cargando) return;
+  while (APP_DATA.ocrQueue.length > 0) {
+    // Tomar tanda actual completa para agrupar en lotes de 4 para Gemini
+    const jobsTanda = APP_DATA.ocrQueue.splice(0, APP_DATA.ocrQueue.length);
+    const paraGemini = [];
 
-    let b64 = foto.ocrBase64Temp;
-    if (!b64) {
-      const blob = await idbGet("blobs", foto.blobId);
-      if (blob) {
-        const c = await comprimirImagen(blob, 768, 0.70, true);
-        b64 = c.base64;
+    // FASE 1: Preparar base64 + ejecutar ML Kit local (instantáneo en APK)
+    for (const job of jobsTanda) {
+      const found = buscarFotoEnTarjetas(job.fotoId);
+      if (!found) continue;
+      const { card, foto } = found;
+      if (foto.cargando) continue;
+
+      const forzarGemini = Boolean(job.forzarIA);
+      const esPaquete = Boolean(job.esPaquete);
+
+      if (!forzarGemini && !esPaquete && (foto.vista === "Panorámica" || foto.vista === "Potencia")) {
+        foto.ocrEstado = "sin_codigo";
+        delete foto.ocrBase64Temp;
+        continue;
       }
-    }
-    if (!b64) return;
 
-    const tieneMlKit = Boolean(window.AndroidFTTH && typeof window.AndroidFTTH.ocrBase64 === "function");
-    const forzarGemini = Boolean(job.forzarIA);
-    const esPaquete = Boolean(job.esPaquete);
-
-    if (!forzarGemini && !esPaquete && (foto.vista === "Panorámica" || foto.vista === "Potencia")) {
-      foto.ocrEstado = "sin_codigo";
-      return;
-    }
-
-    foto.ocrEstado = "leyendo";
-    foto.ocrErrorDetalle = "";
-    renderTarjetas();
-
-    let infoDetectada = null;
-    let vistaDetectada = "";
-    let rawDescartado = "";
-    let motorUsado = "";
-
-    // NIVEL 1: Google ML Kit nativo offline (APK)
-    if (tieneMlKit && !forzarGemini) {
-      const textoMl = await llamarMlKitNativo(b64);
-      if (textoMl) {
-        const norm = normalizarCodigoStrict(textoMl);
-        if (norm) {
-          infoDetectada = norm;
-          motorUsado = "ML Kit";
+      let b64 = foto.ocrBase64Temp;
+      if (!b64) {
+        const blob = await idbGet("blobs", foto.blobId);
+        if (blob) {
+          const c = await comprimirImagen(blob, 720, 0.68, true);
+          b64 = c.base64;
         }
       }
+      if (!b64) continue;
+
+      foto.ocrEstado = "leyendo";
+      foto.ocrErrorDetalle = "";
+
+      let infoMl = null;
+      if (tieneMlKit && !forzarGemini) {
+        const textoMl = await llamarMlKitNativo(b64);
+        if (textoMl) {
+          infoMl = normalizarCodigoStrict(textoMl);
+        }
+      }
+
+      if (infoMl) {
+        foto.ocrEstado = "ok";
+        foto.ocrCodigo = infoMl.codigo;
+        foto.ocrTipo = infoMl.tipo;
+        foto.ocrMotor = "ML Kit";
+        foto.ocrRawDescartado = "";
+        recalcularIdentidadYAlertasTarjeta(card);
+        // En APK: si ya tiene vista manual (cámara o galería de 1 vista), NO llamar a Gemini
+        if (!esPaquete && !forzarGemini) {
+          delete foto.ocrBase64Temp;
+          continue;
+        }
+      }
+
+      const necesitaGemini =
+        navigator.onLine &&
+        FTTH_STATE.pin &&
+        (forzarGemini || esPaquete || !tieneMlKit || (!infoMl && foto.vista === "Cerrada"));
+
+      if (necesitaGemini) {
+        paraGemini.push({ job, foto, b64, yaTieneMl: Boolean(infoMl) });
+      } else {
+        if (!infoMl) foto.ocrEstado = "sin_codigo";
+        delete foto.ocrBase64Temp;
+      }
     }
 
-    // NIVEL 2: Gemini rápido sin pensamiento (thinkingBudget: 0)
-    const debeLlamarGemini =
-      navigator.onLine &&
-      FTTH_STATE.pin &&
-      (forzarGemini || esPaquete || !tieneMlKit || (!infoDetectada && foto.vista === "Cerrada"));
+    renderTarjetas();
 
-    if (debeLlamarGemini && (!infoDetectada || esPaquete || forzarGemini)) {
-      let intentos = 0;
-      while (intentos < 2) {
-        intentos++;
+    // FASE 2: Enviar a Gemini en LOTES DE HASTA 4 FOTOS POR LLAMADA (3-4x más rápido)
+    const BATCH_SIZE = 4;
+    const totalLotes = Math.ceil(paraGemini.length / BATCH_SIZE);
+
+    for (let b = 0; b < paraGemini.length; b += BATCH_SIZE) {
+      const lote = paraGemini.slice(b, b + BATCH_SIZE);
+      const numLote = Math.floor(b / BATCH_SIZE) + 1;
+      if (hint) {
+        hint.textContent = totalLotes > 1
+          ? `⚡ Leyendo lote ${numLote}/${totalLotes} (${lote.length} fotos)...`
+          : `⚡ Leyendo ${lote.length} foto(s)...`;
+      }
+
+      const payload = lote.length === 1
+        ? { action: "ocrDigitos", base64: lote[0].b64 }
+        : { action: "ocrDigitos", imagenes: lote.map(x => ({ id: x.foto.id, base64: x.b64 })) };
+
+      let res = null;
+      let errMsg = "";
+
+      for (let intento = 1; intento <= 2; intento++) {
         try {
-          const res = await apiPost({ action: "ocrDigitos", base64: b64 }, 25000);
-          if (res && res.ok) {
-            if (!infoDetectada && res.info) infoDetectada = res.info;
-            if (res.vista) vistaDetectada = res.vista;
-            if (!infoDetectada && res.rawDescartado) rawDescartado = res.rawDescartado;
-            motorUsado = infoDetectada && motorUsado === "ML Kit" ? "ML Kit + Gemini" : "Gemini";
-            break;
-          } else if (res && res.rateLimit && intentos === 1) {
-            await new Promise(r => setTimeout(r, 2500));
+          res = await apiPost(payload, 38000);
+          if (res && res.ok) break;
+          if (res && res.rateLimit && intento === 1) {
+            if (hint) hint.textContent = "⏳ Pausa breve API...";
+            await new Promise(r => setTimeout(r, 3200));
             continue;
-          } else {
-            foto.ocrEstado = "error";
-            foto.ocrErrorDetalle = (res && (res.errorDetalle || res.error)) || "Error leyendo con Gemini";
-            if (!primerErrorMostrado) {
-              primerErrorMostrado = true;
-              mostrarToast("Error OCR: " + foto.ocrErrorDetalle, 4500);
-            }
-            break;
           }
+          errMsg = (res && (res.errorDetalle || res.error)) || "Error leyendo con Gemini";
+          break;
         } catch (err) {
-          foto.ocrEstado = "error";
-          foto.ocrErrorDetalle = err.message || "Error de red";
-          if (!primerErrorMostrado) {
-            primerErrorMostrado = true;
-            mostrarToast("Error red OCR: " + foto.ocrErrorDetalle, 4500);
+          errMsg = err.message || "Error de red";
+          if (intento === 1 && !String(errMsg).includes("TIMEOUT")) {
+            await new Promise(r => setTimeout(r, 1200));
+            continue;
           }
           break;
         }
       }
+
+      if (res && res.ok) {
+        if (res.elapsedMs) ultimoTiempoMs = res.elapsedMs;
+        const resultados = Array.isArray(res.resultados)
+          ? res.resultados
+          : [{ id: lote[0].foto.id, info: res.info, vista: res.vista, rawDescartado: res.rawDescartado }];
+
+        lote.forEach((item, idx) => {
+          const r = resultados.find(x => x.id === item.foto.id) || resultados[idx] || {};
+          const f = item.foto;
+
+          if (r.vista && (!f.vistaFijadaManual || item.job.forzarIA)) {
+            f.vista = r.vista;
+          }
+
+          if (!item.yaTieneMl) {
+            if (r.info) {
+              f.ocrEstado = "ok";
+              f.ocrCodigo = r.info.codigo;
+              f.ocrTipo = r.info.tipo;
+              f.ocrMotor = "Gemini";
+              f.ocrRawDescartado = "";
+            } else if (r.rawDescartado) {
+              f.ocrEstado = "descartado";
+              f.ocrRawDescartado = r.rawDescartado;
+              f.ocrMotor = "Gemini";
+            } else {
+              f.ocrEstado = "sin_codigo";
+            }
+          } else {
+            f.ocrMotor = "ML Kit + Gemini";
+          }
+
+          delete f.ocrBase64Temp;
+          const loc = buscarFotoEnTarjetas(f.id);
+          if (loc) recalcularIdentidadYAlertasTarjeta(loc.card);
+        });
+      } else {
+        lote.forEach(item => {
+          const f = item.foto;
+          if (!item.yaTieneMl) {
+            f.ocrEstado = "error";
+            f.ocrErrorDetalle = errMsg;
+          }
+          delete f.ocrBase64Temp;
+        });
+        if (!primerErrorMostrado && errMsg) {
+          primerErrorMostrado = true;
+          mostrarToast("Error OCR: " + errMsg, 4500);
+        }
+      }
+
+      renderTarjetas();
     }
-
-    if (vistaDetectada && (!foto.vistaFijadaManual || forzarGemini)) {
-      foto.vista = vistaDetectada;
-    }
-
-    if (infoDetectada) {
-      foto.ocrEstado = "ok";
-      foto.ocrCodigo = infoDetectada.codigo;
-      foto.ocrTipo = infoDetectada.tipo;
-      foto.ocrMotor = motorUsado;
-      foto.ocrRawDescartado = "";
-    } else if (rawDescartado) {
-      foto.ocrEstado = "descartado";
-      foto.ocrRawDescartado = rawDescartado;
-      foto.ocrMotor = motorUsado;
-    } else if (foto.ocrEstado !== "error") {
-      foto.ocrEstado = "sin_codigo";
-    }
-
-    delete foto.ocrBase64Temp;
-    completadas++;
-
-    if (hint) {
-      const rest = APP_DATA.ocrQueue.length;
-      hint.textContent = rest > 0 ? `⚡ OCR (${completadas} ok · ${rest} en cola)` : `⚡ OCR terminando...`;
-    }
-
-    const locActual = buscarFotoEnTarjetas(foto.id);
-    if (locActual) recalcularIdentidadYAlertasTarjeta(locActual.card);
-    renderTarjetas();
-  };
-
-  const numWorkers = Math.min(3, Math.max(1, APP_DATA.ocrQueue.length));
-  const worker = async () => {
-    while (APP_DATA.ocrQueue.length > 0) {
-      const job = APP_DATA.ocrQueue.shift();
-      if (job) await ejecutarTrabajo(job);
-    }
-  };
-
-  await Promise.all(Array.from({ length: numWorkers }, () => worker()));
+  }
 
   consolidarTarjetasTrasOcr();
 
   await guardarSesionYRender();
   APP_DATA.ocrRunning = false;
-  if (hint) hint.textContent = "OCR listo";
+  if (hint) {
+    hint.textContent = ultimoTiempoMs > 0
+      ? `OCR listo (${(ultimoTiempoMs / 1000).toFixed(1)}s)`
+      : "OCR listo";
+  }
 
-  // Pre-comprobar duplicados en Drive silenciosamente para apertura 0 ms al pulsar Subir
   programarPrecheckDuplicadosDrive(250);
 }
 
-// ==================== CONSOLIDACIÓN POST-OCR (OCR + GPS + HORA EXIF) ====================
+// ==================== CONSOLIDACIÓN POST-OCR Y FUSIÓN AUTOMÁTICA ====================
+function fusionarTarjetasDuplicadasSiCorresponde(cardPrioritariaId = null) {
+  let fusionadas = 0;
+
+  // Ordenar para que la tarjeta prioritaria (la que acabas de editar) reciba o se una limpiamente
+  for (let i = 0; i < APP_DATA.cards.length; i++) {
+    const base = APP_DATA.cards[i];
+    if (!base || !base.codigo) continue;
+
+    for (let j = APP_DATA.cards.length - 1; j > i; j--) {
+      const otra = APP_DATA.cards[j];
+      if (!otra || !otra.codigo) continue;
+      if (base.codigo !== otra.codigo) continue;
+
+      const pueblosCompatibles =
+        (!base.pueblo && !otra.pueblo) ||
+        !base.pueblo ||
+        !otra.pueblo ||
+        normTexto(base.pueblo) === normTexto(otra.pueblo);
+      if (!pueblosCompatibles) continue;
+
+      // Respetar si ninguna fue tocada ahora y alguna tiene separadaManual
+      const involucraPrioritaria = cardPrioritariaId && (base.id === cardPrioritariaId || otra.id === cardPrioritariaId);
+      if (!involucraPrioritaria && (base.separadaManual || otra.separadaManual)) continue;
+
+      if (!base.pueblo && otra.pueblo) {
+        base.pueblo = otra.pueblo;
+        base.provincia = otra.provincia;
+        base.prefijoRA = otra.prefijoRA;
+      }
+      if (base.lat === null && otra.lat !== null) {
+        base.lat = otra.lat;
+        base.lng = otra.lng;
+      }
+      if (otra.bloqueadaCompletar) base.bloqueadaCompletar = true;
+      if (otra.editadoManual) base.editadoManual = true;
+      if (otra.dxfAsignado) base.dxfAsignado = true;
+      base.separadaManual = false;
+
+      base.fotos.push(...otra.fotos);
+      if (APP_DATA.activeCardId === otra.id) APP_DATA.activeCardId = base.id;
+      if (APP_DATA.modoCompletar && APP_DATA.modoCompletar.cardId === otra.id) {
+        APP_DATA.modoCompletar.cardId = base.id;
+      }
+      APP_DATA.cards.splice(j, 1);
+      recalcularIdentidadYAlertasTarjeta(base);
+      evitarVistasDuplicadasEnCto(base);
+      fusionadas++;
+    }
+  }
+
+  if (fusionadas > 0 && cardPrioritariaId) {
+    const act = APP_DATA.cards.find(c => c.id === APP_DATA.activeCardId);
+    if (act) {
+      mostrarToast(`🔗 Unificadas en ${formatearCodigoVisible(act.tipo, act.codigo)}`, 2400);
+    }
+  }
+}
+
 function consolidarTarjetasTrasOcr() {
   APP_DATA.cards.forEach(c => recalcularIdentidadYAlertasTarjeta(c));
 
-  // PASO 0: Si el usuario pulsó "🔄 Releer" en una caja mezclada, partir primero por GPS (>25 m) y hora EXIF (>4 min)
+  // PASO 0: Si el usuario pulsó "🔄 Releer", separar primero por código OCR + GPS (>25 m) + hora EXIF (>4 min)
   const trasRelectura = [];
   for (const card of APP_DATA.cards) {
     if (card && card.relecturaForzada && !card.bloqueadaCompletar && card.fotos.length > 1) {
@@ -975,7 +1247,7 @@ function consolidarTarjetasTrasOcr() {
   }
   APP_DATA.cards = trasRelectura;
 
-  // PASO 1: Partir tarjetas con 2+ códigos OCR distintos (respeta bloqueadaCompletar y fotos ancladas por +Añadir)
+  // PASO 1: Partir tarjetas con 2+ códigos OCR distintos
   const trasSeparar = [];
   for (const card of APP_DATA.cards) {
     if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
@@ -1067,7 +1339,7 @@ function consolidarTarjetasTrasOcr() {
   }
   APP_DATA.cards = trasSeparar.filter(c => c.fotos.length > 0 || c.bloqueadaCompletar || c.id === APP_DATA.activeCardId);
 
-  // PASO 2: Recoger fotos huérfanas en tarjetas "Sin código" si coinciden en <=25 m y <=4 min con tarjeta confirmada
+  // PASO 2: Recoger fotos huérfanas en tarjetas "Sin código" si coinciden en <=25 m o <=4 min con tarjeta confirmada
   const confirmadas = APP_DATA.cards.filter(c => Boolean(c.codigo) && !c.separadaManual);
   if (confirmadas.length > 0) {
     for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
@@ -1077,14 +1349,20 @@ function consolidarTarjetasTrasOcr() {
       const sobran = [];
       for (const f of card.fotos) {
         if (f.ancladaEnCardId === card.id) { sobran.push(f); continue; }
-        let destino = null, mejorD = Infinity;
+        let destino = null, mejorScore = Infinity;
         for (const dest of confirmadas) {
           for (const df of dest.fotos) {
-            const okGps = f.lat !== null && df.lat !== null && distanciaMetros(f.lat, f.lng, df.lat, df.lng) <= 25;
-            const okTiempo = !f.hasExifDate || !df.hasExifDate || Math.abs((f.dateMs || 0) - (df.dateMs || 0)) <= 4 * 60000;
-            if (okGps && okTiempo) {
-              const d = distanciaMetros(f.lat, f.lng, df.lat, df.lng);
-              if (d < mejorD) { mejorD = d; destino = dest; }
+            const ambosGps = f.lat !== null && df.lat !== null;
+            const ambosExif = f.hasExifDate && df.hasExifDate;
+            const dist = ambosGps ? distanciaMetros(f.lat, f.lng, df.lat, df.lng) : null;
+            const diffT = ambosExif ? Math.abs((f.dateMs || 0) - (df.dateMs || 0)) : null;
+
+            const okGps = dist !== null && dist <= 25;
+            const okTiempo = diffT !== null && diffT <= 4 * 60000;
+
+            if ((okGps && (diffT === null || okTiempo)) || (!ambosGps && okTiempo)) {
+              const score = dist !== null ? dist : (diffT / 1000);
+              if (score < mejorScore) { mejorScore = score; destino = dest; }
             }
           }
         }
@@ -1096,39 +1374,9 @@ function consolidarTarjetasTrasOcr() {
     }
   }
 
-  // PASO 3: Fusionar SOLO tarjetas con el mismo código real NO VACÍO
-  for (let i = 0; i < APP_DATA.cards.length; i++) {
-    const base = APP_DATA.cards[i];
-    if (!base || !base.codigo || base.separadaManual) continue;
+  // PASO 3: Fusionar tarjetas con el mismo código real NO VACÍO
+  fusionarTarjetasDuplicadasSiCorresponde(null);
 
-    for (let j = APP_DATA.cards.length - 1; j > i; j--) {
-      const otra = APP_DATA.cards[j];
-      if (!otra || !otra.codigo || otra.separadaManual) continue;
-      if (base.codigo !== otra.codigo) continue;
-
-      const pueblosCompatibles = !base.pueblo || !otra.pueblo || normTexto(base.pueblo) === normTexto(otra.pueblo);
-      if (!pueblosCompatibles) continue;
-
-      if (!base.pueblo && otra.pueblo) {
-        base.pueblo = otra.pueblo;
-        base.provincia = otra.provincia;
-        base.prefijoRA = otra.prefijoRA;
-      }
-      if (base.lat === null && otra.lat !== null) {
-        base.lat = otra.lat;
-        base.lng = otra.lng;
-      }
-      if (otra.bloqueadaCompletar) base.bloqueadaCompletar = true;
-      if (otra.editadoManual) base.editadoManual = true;
-      if (otra.dxfAsignado) base.dxfAsignado = true;
-
-      base.fotos.push(...otra.fotos);
-      if (APP_DATA.activeCardId === otra.id) APP_DATA.activeCardId = base.id;
-      APP_DATA.cards.splice(j, 1);
-    }
-  }
-
-  // Asegurar que si existe tarjeta de modoCompletar siga fijada arriba del todo (posición 0)
   if (APP_DATA.modoCompletar) {
     const idxComp = APP_DATA.cards.findIndex(c => c.id === APP_DATA.modoCompletar.cardId);
     if (idxComp > 0) {
@@ -1193,7 +1441,6 @@ function recalcularIdentidadYAlertasTarjeta(card) {
   evaluarCruceDxfDeTarjeta(card);
 }
 
-// Mensajes naturales y claros nombrando el elemento real (CTO / Nodo / Empalme)
 function evaluarCruceDxfDeTarjeta(card) {
   const alertas = [];
   card.candidatosCercanos = [];
@@ -1261,6 +1508,7 @@ function evaluarCruceDxfDeTarjeta(card) {
         } else if (!card.codigo) {
           card.candidatosCercanos = cercanos40.slice(0, 4).map(c => ({
             codigo: c.codigo,
+            tipo: c.tipo || "CTO",
             dist: Math.round(c.dist)
           }));
         }
@@ -1271,7 +1519,6 @@ function evaluarCruceDxfDeTarjeta(card) {
   card.alertas = alertas;
 }
 
-// Releer libera anclajes para separar fotos mezcladas por OCR + GPS + hora EXIF
 function leerTarjetaConIA(cardId) {
   const card = APP_DATA.cards.find(c => c.id === cardId);
   if (!card || !card.fotos.length) return;
@@ -1307,6 +1554,33 @@ function leerTarjetaConIA(cardId) {
   mostrarToast(`Releyendo ${jobs.length} foto(s) con Gemini...`);
 }
 
+function aplicarCodigoDesdeBadgeOcr(cardId, fotoId) {
+  const card = APP_DATA.cards.find(c => c.id === cardId);
+  const foto = card && card.fotos.find(f => f.id === fotoId);
+  if (!card || !foto || !foto.ocrCodigo) return;
+
+  if (card.bloqueadaCompletar) {
+    mostrarToast("Estás completando un elemento de la lista. Usa «Separar» si esta foto es de otra caja.", 3500);
+    return;
+  }
+
+  const info = normalizarCodigoStrict(foto.ocrCodigo);
+  if (!info) return;
+
+  card.tipo = info.tipo;
+  card.numNodo = info.numNodo;
+  card.numCaja = info.numCaja;
+  if (info.prefijo) card.prefijoRA = info.prefijo;
+  card.codigo = info.codigo;
+  card.editadoManual = true;
+  card.candidatosCercanos = [];
+  evaluarCruceDxfDeTarjeta(card);
+  fusionarTarjetasDuplicadasSiCorresponde(card.id);
+  guardarSesionYRender();
+  programarPrecheckDuplicadosDrive(400);
+  mostrarToast(`Código cambiado a ${formatearCodigoVisible(info.tipo, info.codigo)}`);
+}
+
 function aplicarCandidatoCercano(cardId, codigo) {
   const card = APP_DATA.cards.find(c => c.id === cardId);
   const info = normalizarCodigoStrict(codigo);
@@ -1319,6 +1593,7 @@ function aplicarCandidatoCercano(cardId, codigo) {
   card.editadoManual = true;
   card.candidatosCercanos = [];
   evaluarCruceDxfDeTarjeta(card);
+  fusionarTarjetasDuplicadasSiCorresponde(card.id);
   guardarSesionYRender();
   programarPrecheckDuplicadosDrive(400);
 }
@@ -1333,9 +1608,8 @@ function actualizarBarraDestinoYBotones() {
   if (destBar && destTxt) {
     if (APP_DATA.cards.length > 0 && card) {
       destBar.style.display = "flex";
-      const tipoTxt = etiquetaTipoElemento(card.tipo);
-      const codTxt = card.codigo || "Sin código";
-      destTxt.textContent = `${tipoTxt} ${codTxt}${card.pueblo ? " · " + card.pueblo : ""}`;
+      const titulo = formatearTituloElemento(card.tipo, card.codigo);
+      destTxt.textContent = `${titulo}${card.pueblo ? " · " + card.pueblo : ""}`;
       if (btnNueva) btnNueva.style.display = APP_DATA.modoCompletar ? "none" : "inline-flex";
     } else {
       destBar.style.display = "none";
@@ -1370,6 +1644,16 @@ function actualizarBarraDestinoYBotones() {
   });
 }
 
+function construirHtmlTituloBotonCard(card) {
+  if (!card.codigo) {
+    return `<span class="title-type-part">${escapeHtml(etiquetaTipoElemento(card.tipo))}  </span><span class="title-code-part !text-amber-300">Sin código</span>`;
+  }
+  if (card.tipo === "CTO") {
+    return `<span class="title-code-part">${escapeHtml(formatearCodigoVisible("CTO", card.codigo))}</span>`;
+  }
+  return `<span class="title-type-part">${escapeHtml(etiquetaTipoElemento(card.tipo))}  </span><span class="title-code-part">${escapeHtml(card.codigo)}</span>`;
+}
+
 function renderTarjetas() {
   const cont = document.getElementById("contenedorTarjetas");
   const btnSubir = document.getElementById("btnSubirTodas");
@@ -1391,8 +1675,9 @@ function renderTarjetas() {
 
   actualizarBarraDestinoYBotones();
 
+  // Sin texto sobrante cuando está vacío
   if (APP_DATA.cards.length === 0) {
-    cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-6">Haz una foto arriba o pulsa «Añadir varias fotos» para empezar.</div>`;
+    cont.innerHTML = "";
     return;
   }
 
@@ -1407,20 +1692,17 @@ function renderTarjetas() {
     el.className = "element-card" +
       (esCompletando ? " completing-card" : (esActiva && APP_DATA.cards.length > 1 ? " active-card" : ""));
     el.onclick = () => {
+      if (window.__ftthWheelJustInteracted) return;
       if (APP_DATA.activeCardId !== card.id) {
         APP_DATA.activeCardId = card.id;
         renderTarjetas();
       }
     };
 
-    const tipoTxt = etiquetaTipoElemento(card.tipo);
-    const codigoDisplay = card.codigo || "Sin código";
-    const codigoColorCls = card.codigo ? "title-code-part" : "title-code-part !text-amber-300";
     const ruletaOpen = APP_DATA.ruletaAbiertaCardId === card.id;
     const estadoPueblo = card.pueblo ? `📍 ${card.pueblo}` : "⚠️ Elegir pueblo";
     const clasePueblo = card.pueblo ? "pueblo-pill" : "pueblo-pill sin-gps";
     const menuPuebloId = `menuPueblo_${card.id}`;
-
     const reqTxt = evaluarProgresoLocalTarjeta(card);
 
     let badgeSeleccionHtml = "";
@@ -1434,7 +1716,7 @@ function renderTarjetas() {
       ${badgeSeleccionHtml}
       <div class="element-header">
         <button type="button" id="titleBtn_${card.id}" class="element-title-btn ${ruletaOpen ? "open" : ""}" onclick="event.stopPropagation(); toggleRuletaCodigo('${card.id}')">
-          <span class="title-type-part">${escapeHtml(tipoTxt)}   </span><span class="${codigoColorCls}">${escapeHtml(codigoDisplay)}</span>
+          ${construirHtmlTituloBotonCard(card)}
         </button>
 
         <div class="flex items-center gap-1.5 relative">
@@ -1445,11 +1727,10 @@ function renderTarjetas() {
       </div>
     `;
 
-    if (ruletaOpen) {
-      html += construirHtmlRuletaGenerica(`card_${card.id}`, card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
+    if (ruletaOpen && window.FTTH_WHEEL) {
+      html += `<div class="mb-2.5">${window.FTTH_WHEEL.buildHtml(`card_${card.id}`)}</div>`;
     }
 
-    // Aviso crítico si en modo Completar alguna foto leída por OCR pertenece a OTRA caja
     if (card.bloqueadaCompletar && card.codigo) {
       const fotosOtraCaja = card.fotos.filter(f => !f.cargando && f.ocrCodigo && f.ocrCodigo !== card.codigo);
       if (fotosOtraCaja.length > 0) {
@@ -1479,7 +1760,7 @@ function renderTarjetas() {
           <div class="text-[10.5px] font-bold text-sky-300 mb-1.5">📍 Varias cajas cerca · ¿Cuál es?</div>
           <div class="flex flex-wrap gap-1.5">
             ${card.candidatosCercanos.map(c =>
-              `<button type="button" class="cand-chip" onclick="event.stopPropagation(); aplicarCandidatoCercano('${card.id}', '${escapeHtml(c.codigo)}')">${escapeHtml(c.codigo)} · ${c.dist}m</button>`
+              `<button type="button" class="cand-chip" onclick="event.stopPropagation(); aplicarCandidatoCercano('${card.id}', '${escapeHtml(c.codigo)}')">${escapeHtml(formatearCodigoVisible(c.tipo, c.codigo))} · ${c.dist}m</button>`
             ).join("")}
           </div>
         </div>
@@ -1501,7 +1782,7 @@ function renderTarjetas() {
 
     html += `<div class="thumbs">`;
     if (card.fotos.length === 0) {
-      html += `<div class="col-span-2 text-center text-[11px] text-zinc-500 py-3">Sin fotos todavía. Usa los botones de arriba o pulsa «➕ Añadir».</div>`;
+      html += `<div class="col-span-2 text-center text-[11px] text-zinc-500 py-3">Sin fotos todavía.</div>`;
     }
 
     card.fotos.forEach((f, idxFoto) => {
@@ -1520,7 +1801,8 @@ function renderTarjetas() {
       if (f.ocrEstado === "leyendo") {
         badgeOcr = `<span class="ocr-badge">⏳ OCR</span>`;
       } else if (f.ocrEstado === "ok" && f.ocrCodigo) {
-        badgeOcr = `<span class="ocr-badge">${escapeHtml(f.ocrCodigo)}</span>`;
+        const badgeTxt = formatearCodigoVisible(f.ocrTipo, f.ocrCodigo);
+        badgeOcr = `<button type="button" class="ocr-badge clickable" title="Tocar para asignar este código a la caja" onclick="event.stopPropagation(); aplicarCodigoDesdeBadgeOcr('${card.id}', '${f.id}')">${escapeHtml(badgeTxt)}</button>`;
       } else if (f.ocrEstado === "descartado") {
         badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); mostrarToast('Descartado: ${escapeHtml(f.ocrRawDescartado)}', 4000)">⚠️ Inválido</span>`;
       } else if (f.ocrEstado === "error") {
@@ -1563,20 +1845,49 @@ function renderTarjetas() {
     cont.appendChild(el);
   });
 
-  if (APP_DATA.ruletaAbiertaCardId) {
-    inicializarRuletaCompleta(`card_${APP_DATA.ruletaAbiertaCardId}`, APP_DATA.ruletaAbiertaCardId, "CARD");
+  if (APP_DATA.ruletaAbiertaCardId && window.FTTH_WHEEL) {
+    montarRuletaTarjeta(APP_DATA.ruletaAbiertaCardId);
   }
 }
 
-// Actualiza título, alertas y destino SIN redibujar los tambores de la ruleta (scroll 100 % suave)
+function montarRuletaTarjeta(cardId) {
+  const card = APP_DATA.cards.find(c => c.id === cardId);
+  if (!card || !window.FTTH_WHEEL) return;
+
+  window.FTTH_WHEEL.mount({
+    prefixId: `card_${card.id}`,
+    state: {
+      tipo: card.tipo,
+      numNodo: card.numNodo,
+      numCaja: card.numCaja,
+      prefijoRA: card.prefijoRA
+    },
+    onCommit: (nextState, changedCol) => {
+      const cambioTipo = card.tipo !== nextState.tipo;
+      card.tipo = nextState.tipo;
+      card.numNodo = nextState.numNodo;
+      card.numCaja = nextState.numCaja;
+      card.prefijoRA = nextState.prefijoRA;
+      card.editadoManual = true;
+      card.codigo = construirCodigoElemento(card.tipo, card.numNodo, card.numCaja, card.prefijoRA);
+      evaluarCruceDxfDeTarjeta(card);
+
+      if (cambioTipo && changedCol === "tipo") {
+        // Solo si cambia Tipo, redibujar para actualizar chips (3 vs 4) y volver a montar ruleta
+        guardarSesionYRender();
+      } else {
+        actualizarSoloCabeceraTarjetaDOM(card);
+        guardarSesionLocal();
+      }
+      programarPrecheckDuplicadosDrive(600);
+    }
+  });
+}
+
 function actualizarSoloCabeceraTarjetaDOM(card) {
   const btn = document.getElementById(`titleBtn_${card.id}`);
-  if (btn) {
-    const tipoTxt = etiquetaTipoElemento(card.tipo);
-    const codTxt = card.codigo || "Sin código";
-    const cls = card.codigo ? "title-code-part" : "title-code-part !text-amber-300";
-    btn.innerHTML = `<span class="title-type-part">${escapeHtml(tipoTxt)}   </span><span class="${cls}">${escapeHtml(codTxt)}</span>`;
-  }
+  if (btn) btn.innerHTML = construirHtmlTituloBotonCard(card);
+
   const al = document.getElementById(`alerts_${card.id}`);
   if (al) {
     if (card.alertas && card.alertas.length > 0) {
@@ -1588,6 +1899,47 @@ function actualizarSoloCabeceraTarjetaDOM(card) {
     }
   }
   actualizarBarraDestinoYBotones();
+}
+
+function toggleRuletaCodigo(cardId) {
+  const card = APP_DATA.cards.find(c => c.id === cardId);
+  if (!card) return;
+
+  if (card.bloqueadaCompletar && APP_DATA.ruletaAbiertaCardId !== cardId) {
+    APP_DATA.cardPendienteDesbloqueoId = cardId;
+    const elemTxt = textoConArticuloElemento(card.tipo, card.codigo);
+    document.getElementById("textoAvisoCambioCompletar").innerHTML =
+      `Seleccionaste <b>${escapeHtml(elemTxt)}</b> (${escapeHtml(card.pueblo)}) desde el Listado.<br><br>Si cambias la numeración, estas fotos se subirán a otra caja y <b>no se modificará ${escapeHtml(elemTxt)}</b>.`;
+    document.getElementById("avisoCambioCompletarModal").style.display = "flex";
+    return;
+  }
+
+  const cerrando = APP_DATA.ruletaAbiertaCardId === cardId;
+  APP_DATA.ruletaAbiertaCardId = cerrando ? null : cardId;
+  if (cerrando) {
+    fusionarTarjetasDuplicadasSiCorresponde(cardId);
+    guardarSesionLocal();
+    programarPrecheckDuplicadosDrive(400);
+  }
+  renderTarjetas();
+}
+
+function confirmarDesbloqueoCompletar() {
+  document.getElementById("avisoCambioCompletarModal").style.display = "none";
+  const cid = APP_DATA.cardPendienteDesbloqueoId;
+  APP_DATA.cardPendienteDesbloqueoId = null;
+  if (!cid) return;
+
+  const card = APP_DATA.cards.find(c => c.id === cid);
+  if (card) card.bloqueadaCompletar = false;
+
+  if (APP_DATA.modoCompletar && APP_DATA.modoCompletar.cardId === cid) {
+    APP_DATA.modoCompletar = null;
+    document.getElementById("bannerCompletandoCaja").style.display = "none";
+    document.getElementById("tiraFotosDriveCompletar").style.display = "none";
+  }
+  APP_DATA.ruletaAbiertaCardId = cid;
+  renderTarjetas();
 }
 
 function evaluarProgresoLocalTarjeta(card) {
@@ -1663,9 +2015,10 @@ function abrirZoomDeTarjeta(cardId, idxFoto) {
   const listas = card.fotos.filter(f => !f.cargando);
   const fotoObj = card.fotos[idxFoto];
   const realIdx = Math.max(0, listas.indexOf(fotoObj));
+  const titulo = formatearTituloElemento(card.tipo, card.codigo);
   const lista = listas.map(f => ({
     src: APP_DATA.blobUrls.get(f.blobId) || "",
-    caption: `${etiquetaTipoElemento(card.tipo)} ${card.codigo || "Sin código"} · ${f.vista}${f.usarParaPotencia ? " con potencia" : ""}`
+    caption: `${titulo} · ${f.vista}${f.usarParaPotencia ? " con potencia" : ""}`
   }));
   abrirZoomLista(lista, realIdx);
 }
@@ -1693,7 +2046,7 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "small-btn justify-between !py-2.5 !px-3 w-full";
-    b.innerHTML = `<span class="font-mono font-bold text-sky-300">${escapeHtml(etiquetaTipoElemento(dest.tipo))} ${escapeHtml(dest.codigo || "Sin código")}</span><span class="text-zinc-400 text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${dest.fotos.length} foto(s)</span>`;
+    b.innerHTML = `<span class="font-mono font-bold text-sky-300">${escapeHtml(formatearTituloElemento(dest.tipo, dest.codigo))}</span><span class="text-zinc-400 text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${dest.fotos.length} foto(s)</span>`;
     b.onclick = () => {
       moverFotoLocalATarjeta(cardId, fotoId, dest.id);
       cerrarModalFotosDrive();
@@ -1733,7 +2086,7 @@ function moverFotoLocalATarjeta(origId, fotoId, destId) {
   evitarVistasDuplicadasEnCto(dest);
   guardarSesionYRender();
   programarPrecheckDuplicadosDrive(400);
-  mostrarToast(`Foto movida a ${dest.codigo || "otra caja"}`);
+  mostrarToast(`Foto movida a ${formatearTituloElemento(dest.tipo, dest.codigo)}`);
 }
 
 function separarFotoANuevaTarjeta(cardId, fotoId) {
@@ -1787,335 +2140,14 @@ async function eliminarFotoLocal(cardId, fotoId) {
   programarPrecheckDuplicadosDrive(400);
 }
 
-// ==================== RULETA CILÍNDRICA UNIFICADA (PC ±1 + ARRASTRE + TOQUE PARA TECLEAR) ====================
-function construirHtmlRuletaGenerica(prefixId, tipo, numNodo, numCaja, prefijoRA) {
-  const tipos = [
-    { v: "CTO", l: "CTO" },
-    { v: "EMPALME_RD", l: "Emp. RD" },
-    { v: "EMPALME_RA", l: "Emp. RA" },
-    { v: "NODO", l: "Nodo" }
-  ];
-
-  const col2Label = tipo === "EMPALME_RA" ? "Prefijo" : "Nodo";
-  const col2Items = tipo === "EMPALME_RA"
-    ? PREFIJOS_OFICIALES.map(p => ({ v: p, l: p }))
-    : Array.from({ length: 99 }, (_, i) => ({ v: String(i + 1), l: String(i + 1).padStart(2, "0") }));
-
-  const col3Desactivada = tipo === "NODO";
-  const maxCol3 = tipo === "CTO" ? 999 : 99;
-  const col3Items = Array.from({ length: maxCol3 }, (_, i) => {
-    const n = i + 1;
-    // 01..99 con 2 dígitos; 100..999 añade el tercer dígito automáticamente
-    return { v: String(n), l: n < 100 ? String(n).padStart(2, "0") : String(n) };
-  });
-
-  const renderCol = (colKey, label, items, selectedVal, disabled) => {
-    const shellId = `${prefixId}_shell_${colKey}`;
-    const drumId = `${prefixId}_${colKey}`;
-    return `
-      <div style="${disabled ? "opacity:0.25; pointer-events:none;" : ""}">
-        <div class="wheel-col-label">${label}</div>
-        <div class="wheel-col-shell" id="${shellId}">
-          <button type="button" class="wheel-arrow-btn" data-dir="-1">▲</button>
-          <div class="wheel-drum-wrap" id="${prefixId}_wrap_${colKey}">
-            <div class="wheel-drum" id="${drumId}">
-              <div class="wheel-spacer"></div>
-              ${items.map((it, idx) =>
-                `<div class="wheel-item ${String(it.v) === String(selectedVal) ? "selected" : ""}" data-idx="${idx}" data-val="${it.v}">${it.l}</div>`
-              ).join("")}
-              <div class="wheel-spacer"></div>
-            </div>
-          </div>
-          <button type="button" class="wheel-arrow-btn" data-dir="1">▼</button>
-        </div>
-      </div>
-    `;
-  };
-
-  return `
-    <div class="wheel-drawer !mb-0" onclick="event.stopPropagation()">
-      <div class="wheel-grid">
-        ${renderCol("tipo", "Tipo", tipos, tipo, false)}
-        ${renderCol("col2", col2Label, col2Items, tipo === "EMPALME_RA" ? prefijoRA : numNodo, false)}
-        ${renderCol("col3", "Nº", col3Items, numCaja, col3Desactivada)}
-      </div>
-      <div class="wheel-hint">Gira, usa ▲▼ o toca el número central para escribirlo</div>
-    </div>
-  `;
-}
-
-function inicializarRuletaCompleta(prefixId, targetId, modo) {
-  const getCtx = () => {
-    if (modo === "CARD") return APP_DATA.cards.find(x => x.id === targetId) || null;
-    return APP_DATA.moverModalCtx;
-  };
-
-  const aplicarColumna = (colKey, val) => {
-    const ctx = getCtx();
-    if (!ctx) return;
-
-    if (modo === "CARD") {
-      const cambioTipo = colKey === "tipo" && ctx.tipo !== val;
-      if (colKey === "tipo") {
-        ctx.tipo = val;
-        if (val !== "CTO" && ctx.numCaja > 99) ctx.numCaja = 99;
-      } else if (colKey === "col2") {
-        if (ctx.tipo === "EMPALME_RA") ctx.prefijoRA = val;
-        else ctx.numNodo = Number(val);
-      } else if (colKey === "col3") {
-        ctx.numCaja = Number(val);
-      }
-
-      ctx.editadoManual = true;
-      ctx.codigo = construirCodigoElemento(ctx.tipo, ctx.numNodo, ctx.numCaja, ctx.prefijoRA);
-      evaluarCruceDxfDeTarjeta(ctx);
-
-      if (cambioTipo) {
-        guardarSesionYRender();
-      } else {
-        actualizarSoloCabeceraTarjetaDOM(ctx);
-        guardarSesionLocal();
-      }
-      programarPrecheckDuplicadosDrive(600);
-      return;
-    }
-
-    // Modo MOVER (Drive)
-    if (colKey === "tipo") {
-      if (ctx.tipo !== val) {
-        ctx.tipo = val;
-        if (val !== "CTO" && ctx.numCaja > 99) ctx.numCaja = 99;
-        if (val !== "CTO" && ctx.vista === "Potencia") ctx.vista = "Cerrada";
-        if (val !== "CTO") ctx.usarParaPotencia = false;
-        renderizarControlesModalMover();
-      }
-    } else if (colKey === "col2") {
-      if (ctx.tipo === "EMPALME_RA") ctx.prefijoRA = val;
-      else ctx.numNodo = Number(val);
-      actualizarPreviewModalMover();
-    } else if (colKey === "col3") {
-      ctx.numCaja = Number(val);
-      actualizarPreviewModalMover();
-    }
-  };
-
-  const enlazarColumna = (colKey) => {
-    const shell = document.getElementById(`${prefixId}_shell_${colKey}`);
-    const wrap = document.getElementById(`${prefixId}_wrap_${colKey}`);
-    const drum = document.getElementById(`${prefixId}_${colKey}`);
-    if (!shell || !wrap || !drum) return;
-
-    const items = Array.from(drum.querySelectorAll(".wheel-item"));
-    if (!items.length) return;
-
-    const getIdxActual = () => Math.max(0, Math.min(items.length - 1, Math.round(drum.scrollTop / 32)));
-
-    const marcarYNotificar = (idx, notificar = true) => {
-      const clamped = Math.max(0, Math.min(items.length - 1, idx));
-      items.forEach(i => i.classList.remove("selected"));
-      const target = items[clamped];
-      if (!target) return;
-      target.classList.add("selected");
-      if (notificar) aplicarColumna(colKey, target.getAttribute("data-val"));
-    };
-
-    const irAIndice = (idx, smooth = true) => {
-      const clamped = Math.max(0, Math.min(items.length - 1, idx));
-      drum.scrollTo({ top: clamped * 32, behavior: smooth ? "smooth" : "auto" });
-      marcarYNotificar(clamped, true);
-    };
-
-    // Posición inicial exacta
-    const selInit = drum.querySelector(".wheel-item.selected");
-    if (selInit) {
-      const initIdx = Number(selInit.getAttribute("data-idx") || 0);
-      drum.scrollTop = initIdx * 32;
-    }
-
-    // 1) Rueda del ratón en PC: ±1 exacto sobre toda la columna, sin mover la página
-    let wheelLock = false;
-    shell.addEventListener("wheel", e => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (wheelLock) return;
-      wheelLock = true;
-      setTimeout(() => { wheelLock = false; }, 45);
-      const dir = e.deltaY > 0 ? 1 : -1;
-      irAIndice(getIdxActual() + dir, false);
-    }, { passive: false });
-
-    // 2) Flechas ▲ / ▼
-    shell.querySelectorAll(".wheel-arrow-btn").forEach(btn => {
-      btn.addEventListener("click", e => {
-        e.stopPropagation();
-        const dir = Number(btn.getAttribute("data-dir") || 0);
-        irAIndice(getIdxActual() + dir, true);
-      });
-    });
-
-    // 3) Arrastre pinchando con el ratón (PC)
-    let mouseDown = false;
-    let startY = 0;
-    let startScroll = 0;
-    let dragged = false;
-
-    drum.addEventListener("mousedown", e => {
-      if (e.button !== 0) return;
-      mouseDown = true;
-      dragged = false;
-      startY = e.clientY;
-      startScroll = drum.scrollTop;
-      drum.classList.add("dragging");
-    });
-
-    const onMouseMove = e => {
-      if (!mouseDown) return;
-      const dy = e.clientY - startY;
-      if (Math.abs(dy) > 4) dragged = true;
-      drum.scrollTop = startScroll - dy;
-    };
-
-    const onMouseUp = () => {
-      if (!mouseDown) return;
-      mouseDown = false;
-      drum.classList.remove("dragging");
-      if (dragged) {
-        irAIndice(getIdxActual(), true);
-        setTimeout(() => { dragged = false; }, 100);
-      }
-    };
-
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onMouseUp);
-
-    // 4) Scroll táctil nativo (móvil) con debounce
-    let scrollTimer = null;
-    drum.addEventListener("scroll", () => {
-      if (mouseDown) return;
-      clearTimeout(scrollTimer);
-      scrollTimer = setTimeout(() => {
-        const idx = getIdxActual();
-        const target = items[idx];
-        if (!target) return;
-        const ctx = getCtx();
-        const val = target.getAttribute("data-val");
-        let yaEsIgual = false;
-        if (ctx) {
-          if (colKey === "tipo") yaEsIgual = ctx.tipo === val;
-          else if (colKey === "col2") yaEsIgual = (ctx.tipo === "EMPALME_RA" ? ctx.prefijoRA === val : String(ctx.numNodo) === val);
-          else if (colKey === "col3") yaEsIgual = String(ctx.numCaja) === val;
-        }
-        marcarYNotificar(idx, !yaEsIgual || (modo === "CARD" && ctx && !ctx.codigo));
-      }, 95);
-    });
-
-    // 5) Clic/toque en item: si ya está seleccionado y es número -> abre teclado directo
-    drum.addEventListener("click", e => {
-      e.stopPropagation();
-      if (dragged) return;
-      const itemEl = e.target.closest(".wheel-item");
-      if (!itemEl) return;
-
-      const idx = Number(itemEl.getAttribute("data-idx") || 0);
-      const val = itemEl.getAttribute("data-val");
-      const ctx = getCtx();
-      const esColNumerica = colKey === "col3" || (colKey === "col2" && ctx && ctx.tipo !== "EMPALME_RA");
-
-      if (itemEl.classList.contains("selected") && esColNumerica) {
-        const maxNum = colKey === "col3" && ctx && ctx.tipo === "CTO" ? 999 : 99;
-        abrirTecladoDirectoEnTambor(wrap, Number(val) || 1, 1, maxNum, nuevoNum => {
-          irAIndice(nuevoNum - 1, false);
-        });
-      } else {
-        irAIndice(idx, true);
-      }
-    });
-  };
-
-  enlazarColumna("tipo");
-  enlazarColumna("col2");
-  enlazarColumna("col3");
-}
-
-function abrirTecladoDirectoEnTambor(wrapEl, valorActual, minVal, maxVal, onConfirm) {
-  if (wrapEl.querySelector(".wheel-inline-input")) return;
-  const inp = document.createElement("input");
-  inp.type = "number";
-  inp.inputMode = "numeric";
-  inp.min = String(minVal);
-  inp.max = String(maxVal);
-  inp.value = String(valorActual);
-  inp.className = "wheel-inline-input";
-
-  let cerrado = false;
-  const finalizar = (guardar) => {
-    if (cerrado) return;
-    cerrado = true;
-    const n = parseInt(inp.value, 10);
-    inp.remove();
-    if (guardar && !isNaN(n)) {
-      const clamped = Math.max(minVal, Math.min(maxVal, n));
-      onConfirm(clamped);
-    }
-  };
-
-  inp.addEventListener("click", e => e.stopPropagation());
-  inp.addEventListener("keydown", e => {
-    e.stopPropagation();
-    if (e.key === "Enter") { e.preventDefault(); finalizar(true); }
-    else if (e.key === "Escape") { e.preventDefault(); finalizar(false); }
-  });
-  inp.addEventListener("blur", () => finalizar(true));
-
-  wrapEl.appendChild(inp);
-  inp.focus();
-  inp.select();
-}
-
-function toggleRuletaCodigo(cardId) {
-  const card = APP_DATA.cards.find(c => c.id === cardId);
-  if (!card) return;
-
-  // Protección: si es la tarjeta que estás completando desde el Listado, avisar antes de cambiar el número
-  if (card.bloqueadaCompletar && APP_DATA.ruletaAbiertaCardId !== cardId) {
-    APP_DATA.cardPendienteDesbloqueoId = cardId;
-    const elemTxt = textoConArticuloElemento(card.tipo, card.codigo);
-    document.getElementById("textoAvisoCambioCompletar").innerHTML =
-      `Seleccionaste <b>${escapeHtml(elemTxt)}</b> (${escapeHtml(card.pueblo)}) desde el Listado.<br><br>Si cambias la numeración, estas fotos se subirán a otra caja y <b>no se modificará ${escapeHtml(elemTxt)}</b>.`;
-    document.getElementById("avisoCambioCompletarModal").style.display = "flex";
-    return;
-  }
-
-  APP_DATA.ruletaAbiertaCardId = APP_DATA.ruletaAbiertaCardId === cardId ? null : cardId;
-  renderTarjetas();
-}
-
-function confirmarDesbloqueoCompletar() {
-  document.getElementById("avisoCambioCompletarModal").style.display = "none";
-  const cid = APP_DATA.cardPendienteDesbloqueoId;
-  APP_DATA.cardPendienteDesbloqueoId = null;
-  if (!cid) return;
-
-  const card = APP_DATA.cards.find(c => c.id === cid);
-  if (card) {
-    card.bloqueadaCompletar = false;
-  }
-  if (APP_DATA.modoCompletar && APP_DATA.modoCompletar.cardId === cid) {
-    APP_DATA.modoCompletar = null;
-    document.getElementById("bannerCompletandoCaja").style.display = "none";
-    document.getElementById("tiraFotosDriveCompletar").style.display = "none";
-  }
-  APP_DATA.ruletaAbiertaCardId = cid;
-  renderTarjetas();
-}
-
-// ==================== SELECCIÓN DE PUEBLOS ====================
+// ==================== SELECCIÓN DE PUEBLOS (CON FUSIÓN AUTOMÁTICA DE REPETIDAS) ====================
 window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
   if (contexto === "ESTADO_RED") {
     APP_DATA.listado.pueblo = pueblo;
     APP_DATA.listado.provincia = provincia;
     APP_DATA.listado.nivel = "ROOT";
     APP_DATA.listado.nodoSeleccionado = null;
+    APP_DATA.listado.tabNodo = null;
     APP_DATA.listado.expandidoCodigo = null;
     APP_DATA.listado.busqueda = "";
     const inp = document.getElementById("inputBuscarListado");
@@ -2138,6 +2170,7 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
         n++;
       }
     });
+    fusionarTarjetasDuplicadasSiCorresponde(APP_DATA.activeCardId || "MASIVO");
     guardarSesionYRender();
     programarPrecheckDuplicadosDrive(400);
     mostrarToast(`Aplicado ${pueblo} a ${n} caja(s)`);
@@ -2161,13 +2194,15 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
       card.provincia = provincia;
       card.prefijoRA = obtenerPrefijoDePueblo(pueblo);
       evaluarCruceDxfDeTarjeta(card);
+      // Unifica automáticamente si ahora coincide con otra tarjeta (mismo código + mismo pueblo)
+      fusionarTarjetasDuplicadasSiCorresponde(card.id);
       guardarSesionYRender();
       programarPrecheckDuplicadosDrive(400);
     }
   }
 };
 
-// ==================== PRE-COMPROBACIÓN SILENCIOSA DE DUPLICADOS (APERTURA 0 MS AL SUBIR) ====================
+// ==================== PRE-COMPROBACIÓN SILENCIOSA DE DUPLICADOS (0 MS AL SUBIR) ====================
 function construirVistaRealFoto(card, foto) {
   return (card.tipo === "CTO" && foto.usarParaPotencia && (foto.vista === "Abierta" || foto.vista === "Cerrada"))
     ? `${foto.vista} con potencia`
@@ -2221,7 +2256,6 @@ async function ejecutarPrecheckDuplicadosDrive() {
           fileName: (d && d.fileName) || ""
         });
       });
-      // Si el modal de confirmación ya estuviera abierto, refrescar avisos al vuelo
       const modal = document.getElementById("confirmarSubidaModal");
       if (modal && modal.style.display === "flex") {
         renderContenidoConfirmacionSubida();
@@ -2307,11 +2341,8 @@ function abrirConfirmacionSubida() {
 
   APP_DATA.confirmacionPendiente = { tarjetas: tarjetasConFotos, modosPorFoto };
 
-  // Apertura INSTANTÁNEA (0 ms) con la comprobación ya hecha en segundo plano
   renderContenidoConfirmacionSubida();
   document.getElementById("confirmarSubidaModal").style.display = "flex";
-
-  // Si hubiera alguna foto recién editada hace <1s sin caché, se verifica sin bloquear la pantalla
   programarPrecheckDuplicadosDrive(50);
 }
 
@@ -2331,7 +2362,7 @@ function renderContenidoConfirmacionSubida() {
     box.className = "bg-zinc-950 border border-white/10 rounded-xl p-2.5";
 
     const puebloTxt = c.pueblo ? `📍 ${escapeHtml(c.pueblo)}` : `⚠️ SIN PUEBLO`;
-    const codTxt = c.codigo ? `${escapeHtml(etiquetaTipoElemento(c.tipo))} ${escapeHtml(c.codigo)}` : `⚠️ SIN CÓDIGO`;
+    const codTxt = c.codigo ? escapeHtml(formatearTituloElemento(c.tipo, c.codigo)) : `⚠️ SIN CÓDIGO`;
     let inner = `
       <div class="flex justify-between items-center mb-1.5">
         <span class="font-mono font-bold ${c.codigo ? "text-sky-300" : "text-red-400"} text-[13px]">${codTxt}</span>
@@ -2417,6 +2448,7 @@ async function ejecutarSubidaConfirmada() {
         provincia: c.provincia || obtenerProvinciaDePueblo(c.pueblo),
         pueblo: c.pueblo,
         codigo: c.codigo,
+        tipo: c.tipo,
         vista: f.vista,
         usarParaPotencia: Boolean(f.usarParaPotencia),
         modoDuplicado: modosPorFoto[f.id] || "sustituir",
@@ -2514,7 +2546,8 @@ async function procesarColaDeSubida(colaItems, esDesdeOffline) {
   for (let i = 0; i < colaItems.length; i++) {
     const item = colaItems[i];
     const pct = Math.round((i / colaItems.length) * 100);
-    if (txtProg) txtProg.textContent = `Subiendo ${i + 1} de ${colaItems.length} (${item.codigo} · ${item.vista})...`;
+    const codVis = formatearCodigoVisible(item.tipo, item.codigo);
+    if (txtProg) txtProg.textContent = `Subiendo ${i + 1} de ${colaItems.length} (${codVis} · ${item.vista})...`;
     if (pctProg) pctProg.textContent = `${pct}%`;
     if (fillProg) fillProg.style.width = `${pct}%`;
 
@@ -2535,7 +2568,7 @@ async function procesarColaDeSubida(colaItems, esDesdeOffline) {
         lat: item.lat,
         lng: item.lng,
         base64: b64
-      }, 40000);
+      }, 42000);
 
       if (!res || !res.ok) throw new Error(res?.error || "Error subiendo a Drive");
 
@@ -2717,7 +2750,7 @@ async function guardarSnapshotHistorial() {
   const snap = {
     id: generarUid("snap"),
     ts: Date.now(),
-    resumen: APP_DATA.cards.map(c => c.codigo || "Sin código").slice(0, 4).join(", "),
+    resumen: APP_DATA.cards.map(c => c.codigo ? formatearCodigoVisible(c.tipo, c.codigo) : "Sin código").slice(0, 4).join(", "),
     totalFotos,
     cards: serializarTarjetasParaGuardar(APP_DATA.cards)
   };
@@ -2804,7 +2837,6 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
   const tipoFinal = tipo || (info ? info.tipo : "CTO");
   const provincia = obtenerProvinciaDePueblo(pueblo);
 
-  // Quitar bloqueo de cualquier otro completar anterior
   APP_DATA.cards.forEach(c => { c.bloqueadaCompletar = false; });
 
   let idxExist = APP_DATA.cards.findIndex(c => c.pueblo === pueblo && c.codigo === codigo);
@@ -2829,7 +2861,6 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
     });
   }
 
-  // Fijar siempre ARRIBA DEL TODO (posición 0)
   APP_DATA.cards.unshift(card);
   APP_DATA.activeCardId = card.id;
   const est = typeof obtenerEstadoElementoEnDrive === "function" ? obtenerEstadoElementoEnDrive(pueblo, codigo) : null;
@@ -2847,7 +2878,7 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
     fotosDrive: []
   };
 
-  document.getElementById("tituloGrandeCompletando").textContent = `${etiquetaTipoElemento(tipoFinal)}   ${codigo} · ${pueblo}`;
+  document.getElementById("tituloGrandeCompletando").textContent = `${formatearTituloElemento(tipoFinal, codigo)} · ${pueblo}`;
   document.getElementById("bannerCompletandoCaja").style.display = "flex";
   cambiarTab("rafaga");
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2900,6 +2931,7 @@ async function cargarTiraFotosDriveCompletar() {
       return;
     }
 
+    const codVis = formatearCodigoVisible(ctx.tipo, ctx.codigo);
     scroll.innerHTML = "";
     fotos.forEach((f, idx) => {
       const cardEl = document.createElement("div");
@@ -2911,7 +2943,7 @@ async function cargarTiraFotosDriveCompletar() {
           <div onclick="abrirModalMoverFotoDrive('${f.fileId}', '${escapeHtml(f.vista)}', '${escapeHtml(ctx.pueblo)}', '${escapeHtml(ctx.codigo)}')">✏️ Renombrar / Mover</div>
           <div class="!text-red-400" onclick="eliminarFotoDeDrive('${f.fileId}', '${escapeHtml(ctx.pueblo)}', '${escapeHtml(ctx.codigo)}')">🗑️ Borrar de Drive</div>
         </div>
-        <img id="drvStripImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${ctx.codigo}', ${idx}, 'COMPLETAR')" />
+        <img id="drvStripImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${escapeHtml(codVis)}', ${idx}, 'COMPLETAR')" />
         <div class="drive-mini-label">${escapeHtml(f.vista)}</div>
       `;
       scroll.appendChild(cardEl);
@@ -2966,8 +2998,11 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
   const grid = document.getElementById("gridFotosDriveModal");
   const acc = document.getElementById("accionesFotosDriveModal");
 
+  const titVis = formatearTituloElemento(tipo, codigo);
+  const codVis = formatearCodigoVisible(tipo, codigo);
+
   grid.className = "thumbs mb-3";
-  titulo.textContent = `🖼️ ${etiquetaTipoElemento(tipo)} ${codigo}`;
+  titulo.textContent = `🖼️ ${titVis}`;
   sub.textContent = `${pueblo} · Cargando fotos de Drive...`;
   grid.innerHTML = "";
   acc.innerHTML = "";
@@ -3003,7 +3038,7 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
       const card = document.createElement("div");
       card.className = "thumb-card";
       card.innerHTML = `
-        <img id="drvModalImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${escapeHtml(codigo)}', ${idx}, 'MODAL')" />
+        <img id="drvModalImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${escapeHtml(codVis)}', ${idx}, 'MODAL')" />
         <div class="text-[11px] font-bold text-center text-sky-300 mt-1.5">${escapeHtml(f.vista)}</div>
       `;
       grid.appendChild(card);
@@ -3019,19 +3054,19 @@ function cerrarModalFotosDrive() {
   document.getElementById("fotosDriveModal").style.display = "none";
 }
 
-function abrirZoomFotosDriveLista(codigo, idx, origen) {
+function abrirZoomFotosDriveLista(codigoVisible, idx, origen) {
   let listaMeta = [];
   if (origen === "COMPLETAR" && APP_DATA.modoCompletar) listaMeta = APP_DATA.modoCompletar.fotosDrive || [];
   else if (origen === "MODAL") listaMeta = _fotosDriveModalActuales || [];
   else if (origen === "LISTADO") listaMeta = _fotosListadoExpandidoActuales || [];
 
   const lista = listaMeta
-    .map(f => ({ src: APP_DATA.driveThumbUrls.get(f.fileId) || "", caption: `${codigo} · ${f.vista}` }))
+    .map(f => ({ src: APP_DATA.driveThumbUrls.get(f.fileId) || "", caption: `${codigoVisible} · ${f.vista}` }))
     .filter(x => x.src);
   if (lista.length) abrirZoomLista(lista, Math.min(idx, lista.length - 1));
 }
 
-// ==================== PESTAÑA 3: LISTADO (EMPALMES R.A. / NODOS + 2 PESTAÑAS + CERCANAS + BUSCADOR) ====================
+// ==================== PESTAÑA 3: LISTADO v4.2 (3 ESTADOS + BUSCADOR PERMISIVO + NODO LIMPIO) ====================
 let _fotosListadoExpandidoActuales = [];
 
 function actualizarEtiquetaPuebloListado() {
@@ -3105,6 +3140,7 @@ function construirFilasListadoPueblo(pueblo) {
     const nodo = (pt && pt.nodo) || (info ? info.nodo : "Nodo 01");
     const numNodo = (pt && pt.numNodo) || (info ? info.numNodo : 99);
     const numCaja = (pt && pt.numCaja) || (info ? info.numCaja : 99);
+    const prefijo = (info && info.prefijo) || "";
 
     const completo = Boolean(est && est.completo);
     const vistas = (est && est.vistas) || { Abierta: false, Cerrada: false, Potencia: false, Panorámica: false };
@@ -3120,10 +3156,12 @@ function construirFilasListadoPueblo(pueblo) {
     filas.push({
       pueblo,
       codigo,
+      codigoVisible: formatearCodigoVisible(tipo, codigo),
       tipo,
       nodo,
       numNodo,
       numCaja,
+      prefijo,
       completo,
       vistas,
       hechas,
@@ -3141,6 +3179,96 @@ function construirFilasListadoPueblo(pueblo) {
   return filas;
 }
 
+// Buscador ultra-permisivo con diccionario de variantes (espacios, sin ceros, sin guiones, palabras)
+function coincideBusquedaListado(fila, queryRaw) {
+  const qNorm = normTexto(queryRaw);
+  if (!qNorm) return true;
+
+  const qCompact = qNorm.replace(/[^a-z0-9]/g, "");
+  const tokens = qNorm.replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return true;
+
+  const nPad = String(fila.numNodo).padStart(2, "0");
+  const cPad = fila.numCaja < 100 ? String(fila.numCaja).padStart(2, "0") : String(fila.numCaja);
+  const nSin = String(fila.numNodo);
+  const cSin = String(fila.numCaja);
+
+  const bolsa = [
+    normTexto(fila.codigo),
+    normTexto(fila.codigoVisible),
+    normTexto(fila.codigo).replace(/[^a-z0-9]/g, ""),
+    normTexto(fila.codigoVisible).replace(/[^a-z0-9]/g, ""),
+    normTexto(fila.nodo),
+    normTexto(fila.pueblo),
+    normTexto(fila.prefijo),
+    fila.completo ? "completa completada completadas ok verde" : "pendiente pendientes falta faltan naranja",
+    normTexto((fila.faltan || []).join(" "))
+  ];
+
+  if (fila.tipo === "CTO") {
+    bolsa.push(
+      "cto ctos caja cajas",
+      `${nPad}-${cPad}`, `${nSin}-${cSin}`, `${nPad}-${cSin}`, `${nSin}-${cPad}`,
+      `${nPad}${cPad}`, `${nSin}${cPad}`, `cto${nPad}${cPad}`, `cto${nSin}${cSin}`,
+      `cto ${nSin} ${cSin}`, `cto ${nPad} ${cPad}`, `${nSin} ${cSin}`
+    );
+  } else if (fila.tipo === "NODO") {
+    bolsa.push(
+      "nodo nodos",
+      `n-${nPad}`, `n-${nSin}`, `n${nPad}`, `n${nSin}`, `nodo ${nPad}`, `nodo ${nSin}`, `nodo${nPad}`, `nodo${nSin}`
+    );
+  } else if (fila.tipo === "EMPALME_RD") {
+    bolsa.push(
+      "empalme empalmes rd r.d distribucion",
+      `e-${nPad}-${cPad}`, `e-${nSin}-${cSin}`, `e${nPad}${cPad}`, `e ${nSin} ${cSin}`,
+      `${nPad}-${cPad}`, `${nSin} ${cSin}`, `nodo ${nSin}`
+    );
+  } else if (fila.tipo === "EMPALME_RA") {
+    const pref = normTexto(fila.prefijo);
+    bolsa.push(
+      "empalme empalmes ra r.a alimentacion",
+      `e-${pref}-${cPad}`, `e-${pref}-${cSin}`, `e${pref}${cPad}`, `e${pref}${cSin}`,
+      `${pref} ${cSin}`, `${pref} ${cPad}`, `${pref}${cPad}`, `${pref}${cSin}`
+    );
+  }
+
+  const textoTotal = bolsa.join(" ");
+
+  if (qCompact && textoTotal.includes(qCompact)) return true;
+
+  // Permitir buscar "cto 3 2" o "empalme 15 5" por tokens combinados
+  return tokens.every(tk => {
+    if (textoTotal.includes(tk)) return true;
+    // Si es un dígito suelto ("3"), aceptar también su forma "03"
+    if (/^\d{1,2}$/.test(tk)) {
+      const pad = tk.padStart(2, "0");
+      return textoTotal.includes(pad);
+    }
+    return false;
+  });
+}
+
+function pasaFiltroEstado(fila) {
+  const est = APP_DATA.listado.filtroEstado;
+  if (est === "PENDIENTES") return !fila.completo;
+  if (est === "COMPLETADAS") return Boolean(fila.completo);
+  return true;
+}
+
+function cambiarFiltroEstadoListado(estado) {
+  APP_DATA.listado.filtroEstado = estado || "TODAS";
+  APP_DATA.listado.expandidoCodigo = null;
+
+  const bT = document.getElementById("btnEstadoTodas");
+  const bP = document.getElementById("btnEstadoPendientes");
+  const bC = document.getElementById("btnEstadoCompletadas");
+  if (bT) bT.className = "estado-filter-btn" + (estado === "TODAS" ? " active" : "");
+  if (bP) bP.className = "estado-filter-btn" + (estado === "PENDIENTES" ? " active-pend" : "");
+  if (bC) bC.className = "estado-filter-btn" + (estado === "COMPLETADAS" ? " active-ok" : "");
+
+  renderListadoExcel();
+}
+
 function cambiarBusquedaListado(val) {
   APP_DATA.listado.busqueda = String(val || "").trim();
   APP_DATA.listado.expandidoCodigo = null;
@@ -3148,6 +3276,9 @@ function cambiarBusquedaListado(val) {
 }
 
 function cambiarOrdenListado(modo) {
+  if (APP_DATA.listado.orden !== modo) {
+    guardarPasoEnPilaNav();
+  }
   APP_DATA.listado.orden = modo;
   APP_DATA.listado.expandidoCodigo = null;
   document.getElementById("btnOrdenNodo").classList.toggle("active", modo === "NODO");
@@ -3163,30 +3294,24 @@ function cambiarFiltroCercanas(tipoKey) {
 }
 
 function navegarNivelListado(nivel, nodoNombre = null) {
+  guardarPasoEnPilaNav();
   APP_DATA.listado.nivel = nivel;
   APP_DATA.listado.nodoSeleccionado = nodoNombre;
   APP_DATA.listado.expandidoCodigo = null;
-  if (nivel === "NODO_DETALLE") {
-    APP_DATA.listado.tabNodo = "CTO";
-  }
+  // Al entrar a un nodo, ambos botones arrancan DESELECCIONADOS (null)
+  APP_DATA.listado.tabNodo = null;
   renderListadoExcel();
 }
 
 function cambiarTabDentroNodo(tab) {
-  APP_DATA.listado.tabNodo = tab;
-  APP_DATA.listado.expandidoCodigo = null;
-  renderListadoExcel();
-}
-
-function toggleOcultarCompletados() {
-  APP_DATA.listado.ocultarCompletados = !APP_DATA.listado.ocultarCompletados;
-  const btn = document.getElementById("btnOcultarCompletados");
-  if (btn) {
-    btn.classList.toggle("!bg-amber-500/25", APP_DATA.listado.ocultarCompletados);
-    btn.classList.toggle("!border-amber-400/60", APP_DATA.listado.ocultarCompletados);
-    btn.classList.toggle("!text-amber-200", APP_DATA.listado.ocultarCompletados);
-    btn.textContent = APP_DATA.listado.ocultarCompletados ? "Ver todas" : "Solo pendientes";
+  if (APP_DATA.listado.tabNodo === tab) {
+    // Tocar de nuevo la pestaña activa la repliega
+    APP_DATA.listado.tabNodo = null;
+  } else {
+    guardarPasoEnPilaNav();
+    APP_DATA.listado.tabNodo = tab;
   }
+  APP_DATA.listado.expandidoCodigo = null;
   renderListadoExcel();
 }
 
@@ -3217,7 +3342,7 @@ function crearElementoFilaListado(f, mostrarDistancia) {
   wrap.innerHTML = `
     <div class="excel-row" onclick="toggleFilaListado('${escapeHtml(f.codigo)}')">
       <div class="${f.completo ? "excel-code-ok" : "excel-code-pend"}">
-        ${f.completo ? "🟢" : "🟠"} ${escapeHtml(f.codigo)}
+        ${f.completo ? "🟢" : "🟠"} ${escapeHtml(f.codigoVisible)}
       </div>
       <div class="excel-v-pills">
         ${vPills}
@@ -3273,25 +3398,23 @@ function renderListadoExcel() {
     resumenEl.innerHTML = `Total: <b class="text-white">${totalGlobal}</b> · <span class="text-emerald-400 font-bold">🟢 ${verdesGlobal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendGlobal}</span>`;
   }
 
-  // MODO BUSCADOR ACTIVO: busca directamente en todo el pueblo
-  const q = normTexto(APP_DATA.listado.busqueda).replace(/\s+/g, "");
-  if (q) {
+  // MODO BUSCADOR ACTIVO (ultra-permisivo en todo el pueblo)
+  if (APP_DATA.listado.busqueda) {
     if (filtrosBar) filtrosBar.style.display = "none";
     if (headEl) headEl.style.display = "grid";
-    let res = todas.filter(f => normTexto(f.codigo).replace(/\s+/g, "").includes(q));
-    if (APP_DATA.listado.ocultarCompletados) res = res.filter(f => !f.completo);
+    let res = todas.filter(f => coincideBusquedaListado(f, APP_DATA.listado.busqueda) && pasaFiltroEstado(f));
     res.sort((a, b) => (a.numNodo - b.numNodo) || (a.numCaja - b.numCaja) || a.codigo.localeCompare(b.codigo));
 
     cont.innerHTML = "";
     if (!res.length) {
-      cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">No se encontró «${escapeHtml(APP_DATA.listado.busqueda)}» en ${escapeHtml(APP_DATA.listado.pueblo)}.</div>`;
+      cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin resultados para «${escapeHtml(APP_DATA.listado.busqueda)}» en ${escapeHtml(APP_DATA.listado.pueblo)}.</div>`;
       return;
     }
     res.forEach(f => cont.appendChild(crearElementoFilaListado(f, APP_DATA.listado.orden === "CERCA")));
     return;
   }
 
-  // MODO "MÁS CERCANAS": lista directa ordenada por distancia real en metros + filtro rápido
+  // MODO "MÁS CERCANAS": lista directa ordenada por distancia + filtro rápido
   if (APP_DATA.listado.orden === "CERCA") {
     if (filtrosBar) {
       filtrosBar.style.display = "flex";
@@ -3307,12 +3430,9 @@ function renderListadoExcel() {
     }
 
     if (headEl) headEl.style.display = "grid";
-    let filas = [...todas];
+    let filas = todas.filter(f => pasaFiltroEstado(f));
     if (APP_DATA.listado.filtroCercanas !== "TODAS") {
       filas = filas.filter(f => f.tipo === APP_DATA.listado.filtroCercanas);
-    }
-    if (APP_DATA.listado.ocultarCompletados) {
-      filas = filas.filter(f => !f.completo);
     }
     filas.sort((a, b) => {
       const da = a.dist !== null ? a.dist : 99999999;
@@ -3322,20 +3442,19 @@ function renderListadoExcel() {
 
     cont.innerHTML = "";
     if (!filas.length) {
-      cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin elementos con el filtro actual.</div>`;
+      cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin elementos con el filtro seleccionado.</div>`;
       return;
     }
     filas.forEach(f => cont.appendChild(crearElementoFilaListado(f, true)));
     return;
   }
 
-  // MODO "POR NODO": Jerarquía limpia -> 2 bloques (Empalmes R.A. / Nodos)
+  // MODO "POR NODO": 2 bloques principales -> Empalmes R.A. y Nodos
   if (filtrosBar) filtrosBar.style.display = "none";
 
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
   const elementosRedDist = todas.filter(f => f.tipo !== "EMPALME_RA");
 
-  // Agrupar elementos de distribución por Nodo ("Nodo 01", "Nodo 02"...)
   const mapaNodos = new Map();
   elementosRedDist.forEach(f => {
     const key = f.nodo || `Nodo ${String(f.numNodo).padStart(2, "0")}`;
@@ -3346,7 +3465,7 @@ function renderListadoExcel() {
   });
   const listaNodos = Array.from(mapaNodos.values()).sort((a, b) => (a.numNodo - b.numNodo) || a.nombre.localeCompare(b.nombre));
 
-  // NIVEL 1 (ROOT): Solo 2 bloques -> Empalmes R.A. y Nodos
+  // NIVEL 1 (ROOT): Empalmes R.A. y Nodos
   if (APP_DATA.listado.nivel === "ROOT") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
@@ -3387,16 +3506,16 @@ function renderListadoExcel() {
 
   // NIVEL 2A (RA): Todos los Empalmes R.A. del pueblo
   if (APP_DATA.listado.nivel === "RA") {
-    let filas = [...empalmesRA];
-    if (APP_DATA.listado.ocultarCompletados) filas = filas.filter(f => !f.completo);
-    filas.sort((a, b) => (a.numCaja - b.numCaja) || a.codigo.localeCompare(b.codigo));
+    const filas = empalmesRA
+      .filter(f => pasaFiltroEstado(f))
+      .sort((a, b) => (a.numCaja - b.numCaja) || a.codigo.localeCompare(b.codigo));
 
     if (headEl) headEl.style.display = "grid";
     cont.innerHTML = "";
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="navegarNivelListado('ROOT')">‹ Inicio</button>
+      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
       <span class="text-[12.5px] font-extrabold text-sky-300">🔗 Empalmes R.A. (${filas.length})</span>
       <span></span>
     `;
@@ -3410,25 +3529,27 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 2B (NODOS): Lista limpia de los nodos del pueblo con progreso real
+  // NIVEL 2B (NODOS): Lista de nodos del pueblo
   if (APP_DATA.listado.nivel === "NODOS") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="navegarNivelListado('ROOT')">‹ Inicio</button>
+      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
       <span class="text-[12.5px] font-extrabold text-sky-300">🏢 Nodos (${listaNodos.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
 
-    const nodosFiltrados = APP_DATA.listado.ocultarCompletados
-      ? listaNodos.filter(n => n.items.some(x => !x.completo))
-      : listaNodos;
+    const nodosFiltrados = listaNodos.filter(n => {
+      if (APP_DATA.listado.filtroEstado === "PENDIENTES") return n.items.some(x => !x.completo);
+      if (APP_DATA.listado.filtroEstado === "COMPLETADAS") return n.items.some(x => x.completo);
+      return true;
+    });
 
     if (!nodosFiltrados.length) {
-      cont.innerHTML += `<div class="text-center text-zinc-500 text-[12px] py-8">${listaNodos.length ? "🎉 Todos los nodos están completos." : "Sin nodos en este pueblo."}</div>`;
+      cont.innerHTML += `<div class="text-center text-zinc-500 text-[12px] py-8">Sin nodos con el filtro actual.</div>`;
       return;
     }
 
@@ -3454,54 +3575,78 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 3 (DENTRO DE UN NODO): Fila propia del Nodo + 2 pestañas (Empalmes | CTO's)
+  // NIVEL 3 (DENTRO DE UN NODO):
+  // - Arriba: fila propia del Nodo (N-XX)
+  // - Si NO tiene empalmes R.D.: no sale botón Empalmes y salen directo las CTOs (con "CTO ")
+  // - Si SÍ tiene empalmes R.D.: [📦 CTO's] a la izq y [🔀 Empalmes] a la der, AMBOS DESELECCIONADOS hasta tocar uno
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
-    navegarNivelListado("NODOS");
+    APP_DATA.listado.nivel = "NODOS";
+    renderListadoExcel();
     return;
   }
 
   const filaPropioNodo = nodoObj.items.find(x => x.tipo === "NODO") || null;
-  let empNodo = nodoObj.items.filter(x => x.tipo === "EMPALME_RD").sort((a, b) => a.numCaja - b.numCaja);
-  let ctoNodo = nodoObj.items.filter(x => x.tipo === "CTO").sort((a, b) => a.numCaja - b.numCaja);
+  const empNodoTodos = nodoObj.items.filter(x => x.tipo === "EMPALME_RD").sort((a, b) => a.numCaja - b.numCaja);
+  const empNodo = empNodoTodos.filter(f => pasaFiltroEstado(f));
+  const ctoNodo = nodoObj.items.filter(x => x.tipo === "CTO" && pasaFiltroEstado(f)).sort((a, b) => a.numCaja - b.numCaja);
 
-  if (APP_DATA.listado.ocultarCompletados) {
-    empNodo = empNodo.filter(f => !f.completo);
-    ctoNodo = ctoNodo.filter(f => !f.completo);
-  }
+  const tieneEmpalmesEnNodo = empNodoTodos.length > 0;
+  const mostrarListaDirectaCto = !tieneEmpalmesEnNodo;
+  const hayTablaVisible =
+    Boolean(filaPropioNodo && pasaFiltroEstado(filaPropioNodo)) ||
+    mostrarListaDirectaCto ||
+    APP_DATA.listado.tabNodo !== null;
 
-  if (headEl) headEl.style.display = "grid";
+  if (headEl) headEl.style.display = hayTablaVisible ? "grid" : "none";
   cont.innerHTML = "";
 
   const bar = document.createElement("div");
   bar.className = "list-subbar";
   bar.innerHTML = `
-    <button type="button" class="small-btn !py-1 !px-2.5" onclick="navegarNivelListado('NODOS')">‹ Nodos</button>
+    <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
     <span class="text-[12.5px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
     <span></span>
   `;
   cont.appendChild(bar);
 
-  // Fila propia del Nodo (N-XX) arriba
-  if (filaPropioNodo && (!APP_DATA.listado.ocultarCompletados || !filaPropioNodo.completo)) {
+  // Fila propia del Nodo arriba
+  if (filaPropioNodo && pasaFiltroEstado(filaPropioNodo)) {
     cont.appendChild(crearElementoFilaListado(filaPropioNodo, false));
   }
 
-  // 2 Pestañas dentro del nodo: Empalmes | CTO's
+  if (mostrarListaDirectaCto) {
+    // El nodo no tiene Empalmes R.D. -> mostrar CTOs directamente con "CTO " delante
+    if (!ctoNodo.length) {
+      const empty = document.createElement("div");
+      empty.className = "text-center text-zinc-500 text-[12px] py-7";
+      empty.textContent = "Sin CTO's en este nodo con el filtro actual.";
+      cont.appendChild(empty);
+      return;
+    }
+    ctoNodo.forEach(f => cont.appendChild(crearElementoFilaListado(f, false)));
+    return;
+  }
+
+  // El nodo SÍ tiene Empalmes R.D. -> CTO's (izquierda) y Empalmes (derecha), deseleccionados inicialmente
   const subTabs = document.createElement("div");
   subTabs.className = "nodo-subtabs";
   subTabs.innerHTML = `
-    <button type="button" class="nodo-subtab-btn ${APP_DATA.listado.tabNodo === "EMPALME_RD" ? "active" : ""}" onclick="cambiarTabDentroNodo('EMPALME_RD')">🔀 Empalmes (${empNodo.length})</button>
     <button type="button" class="nodo-subtab-btn ${APP_DATA.listado.tabNodo === "CTO" ? "active" : ""}" onclick="cambiarTabDentroNodo('CTO')">📦 CTO's (${ctoNodo.length})</button>
+    <button type="button" class="nodo-subtab-btn ${APP_DATA.listado.tabNodo === "EMPALME_RD" ? "active" : ""}" onclick="cambiarTabDentroNodo('EMPALME_RD')">🔀 Empalmes (${empNodo.length})</button>
   `;
   cont.appendChild(subTabs);
+
+  if (APP_DATA.listado.tabNodo === null) {
+    return;
+  }
 
   const listaActiva = APP_DATA.listado.tabNodo === "EMPALME_RD" ? empNodo : ctoNodo;
   if (!listaActiva.length) {
     const empty = document.createElement("div");
     empty.className = "text-center text-zinc-500 text-[12px] py-7";
     empty.textContent = APP_DATA.listado.tabNodo === "EMPALME_RD"
-      ? "Sin empalmes R.D. en este nodo con el filtro actual."
+      ? "Sin empalmes en este nodo con el filtro actual."
       : "Sin CTO's en este nodo con el filtro actual.";
     cont.appendChild(empty);
     return;
@@ -3546,7 +3691,7 @@ async function cargarFotosFilaExpandida(fila) {
           <div onclick="abrirModalMoverFotoDrive('${f.fileId}', '${escapeHtml(f.vista)}', '${escapeHtml(fila.pueblo)}', '${escapeHtml(fila.codigo)}')">✏️ Renombrar / Mover</div>
           <div class="!text-red-400" onclick="eliminarFotoDeDrive('${f.fileId}', '${escapeHtml(fila.pueblo)}', '${escapeHtml(fila.codigo)}')">🗑️ Borrar de Drive</div>
         </div>
-        <img id="expImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${escapeHtml(fila.codigo)}', ${idx}, 'LISTADO')" />
+        <img id="expImg_${f.fileId}" src="" onclick="abrirZoomFotosDriveLista('${escapeHtml(fila.codigoVisible)}', ${idx}, 'LISTADO')" />
         <div class="text-[11px] font-bold text-center text-sky-300 mt-1">${escapeHtml(f.vista)}</div>
       `;
       grid.appendChild(card);
@@ -3558,7 +3703,7 @@ async function cargarFotosFilaExpandida(fila) {
   }
 }
 
-// ==================== MOVER / RENOMBRAR EN DRIVE (RULETA + 4 CHIPS UNIFICADOS) ====================
+// ==================== MOVER / RENOMBRAR EN DRIVE (CON RULETA.JS 3D + 4 CHIPS) ====================
 function abrirModalMoverFotoDrive(fileId, vistaActual, puebloOrigen, codigoOrigen) {
   cerrarFlotantes();
   const info = normalizarCodigoStrict(codigoOrigen) || { tipo: "CTO", numNodo: 1, numCaja: 1, prefijo: "" };
@@ -3610,9 +3755,29 @@ function renderizarControlesModalMover() {
   actualizarPreviewModalMover();
 
   const wCont = document.getElementById("moverWheelContainer");
-  if (wCont) {
-    wCont.innerHTML = construirHtmlRuletaGenerica("mover", ctx.tipo, ctx.numNodo, ctx.numCaja, ctx.prefijoRA);
-    inicializarRuletaCompleta("mover", "mover", "MOVER");
+  if (wCont && window.FTTH_WHEEL) {
+    wCont.innerHTML = window.FTTH_WHEEL.buildHtml("mover");
+    window.FTTH_WHEEL.mount({
+      prefixId: "mover",
+      state: {
+        tipo: ctx.tipo,
+        numNodo: ctx.numNodo,
+        numCaja: ctx.numCaja,
+        prefijoRA: ctx.prefijoRA
+      },
+      onCommit: (nextState, changedCol) => {
+        ctx.tipo = nextState.tipo;
+        ctx.numNodo = nextState.numNodo;
+        ctx.numCaja = nextState.numCaja;
+        ctx.prefijoRA = nextState.prefijoRA;
+        if (changedCol === "tipo") {
+          if (ctx.tipo !== "CTO" && ctx.vista === "Potencia") ctx.vista = "Cerrada";
+          if (ctx.tipo !== "CTO") ctx.usarParaPotencia = false;
+          renderizarChipsVistaModalMover();
+        }
+        actualizarPreviewModalMover();
+      }
+    });
   }
 
   renderizarChipsVistaModalMover();
@@ -3623,7 +3788,7 @@ function actualizarPreviewModalMover() {
   if (!ctx) return;
   const cod = construirCodigoElemento(ctx.tipo, ctx.numNodo, ctx.numCaja, ctx.prefijoRA);
   const prevEl = document.getElementById("moverPreviewCodigo");
-  if (prevEl) prevEl.textContent = `${etiquetaTipoElemento(ctx.tipo)} ${cod}`;
+  if (prevEl) prevEl.textContent = formatearTituloElemento(ctx.tipo, cod);
 }
 
 function renderizarChipsVistaModalMover() {
