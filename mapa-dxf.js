@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.2 — MAPA-DXF.JS
+// FTTH STUDIO PRO v4.3 — MAPA-DXF.JS
 // Mapa (CTO círculo "CTO XX-XX", Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
-// y Compilador .DXF streaming 4 MB (soporta 1+ GB y CTOs hasta 99-999)
+// y Compilador .DXF streaming 4 MB (soporta 1+ GB, ANSI/UTF-8 y CTO 99-999)
 // ============================================================================
 
 let _leafletMap = null;
@@ -129,16 +129,15 @@ function alternarCapaMapa() {
 
 function centrarMapaEnMiUbicacion() {
   if (!_leafletMap) return;
-  const irA = (lat, lng, acc) => {
-    FTTH_STATE.gpsLive = { lat, lng, acc: Math.round(acc || 0), ts: Date.now(), ok: true, highAcc: (acc || 999) <= 40 };
+  const centrarEn = (lat, lng, acc) => {
     _mapaCentradoInicial = true;
-    actualizarMarcadorUsuarioMapa(FTTH_STATE.gpsLive);
-    _leafletMap.setView([lat, lng], acc > 300 ? 16 : 19, { animate: true });
-    setTimeout(refrescarMarcadoresMapa, 250);
+    actualizarMarcadorUsuarioMapa({ lat, lng, acc, ok: true });
+    _leafletMap.setView([lat, lng], (acc || 0) > 300 ? 16 : 19, { animate: true });
+    setTimeout(refrescarMarcadoresMapa, 220);
   };
 
   if (FTTH_STATE.gpsLive.ok && (Date.now() - FTTH_STATE.gpsLive.ts) < 25000) {
-    irA(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, FTTH_STATE.gpsLive.acc);
+    centrarEn(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, FTTH_STATE.gpsLive.acc);
     return;
   }
 
@@ -149,16 +148,21 @@ function centrarMapaEnMiUbicacion() {
 
   mostrarToast("Buscando tu ubicación...");
   navigator.geolocation.getCurrentPosition(
-    pos => irA(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
+    pos => {
+      if (typeof aplicarPosicionGpsVivo === "function") aplicarPosicionGpsVivo(pos, true);
+      centrarEn(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy);
+    },
     () => {
-      // Fallback rápido por Wi-Fi/red para PC e interiores
       navigator.geolocation.getCurrentPosition(
-        pos2 => irA(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy),
+        pos2 => {
+          if (typeof aplicarPosicionGpsVivo === "function") aplicarPosicionGpsVivo(pos2, false);
+          centrarEn(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy);
+        },
         () => mostrarToast("No se pudo obtener tu ubicación. Revisa el permiso GPS del navegador.", 3500),
-        { enableHighAccuracy: false, timeout: 9000, maximumAge: 60000 }
+        { enableHighAccuracy: false, timeout: 8500, maximumAge: 60000 }
       );
     },
-    { enableHighAccuracy: true, timeout: 7000, maximumAge: 10000 }
+    { enableHighAccuracy: true, timeout: 6500, maximumAge: 10000 }
   );
 }
 
@@ -578,7 +582,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 3) Nodo: NODO 01..99, N-05, N-5 (descarta N-332)
+  // 3) Nodo: NODO 01..99, N-05, N-5 (descarta carreteras como N-332)
   m = padded.match(/(?:^|[^A-Z0-9-])(?:NODO|N)[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]);
@@ -624,15 +628,43 @@ function inferirPuebloFijoDeArchivoDxf(fileName) {
   return null;
 }
 
+async function detectarEncodingDxf(file) {
+  try {
+    const sampleBuf = await file.slice(0, 65536).arrayBuffer();
+    const ascii = new TextDecoder("latin1").decode(sampleBuf);
+    if (ascii.indexOf("AutoCAD Binary DXF") === 0) return "BINARY";
+
+    const mCodepage = ascii.match(/\$DWGCODEPAGE[\r\n]+\s*3[\r\n]+\s*([^\r\n]+)/i);
+    if (mCodepage && /ANSI_1252|ISO8859/i.test(mCodepage[1])) {
+      try {
+        new TextDecoder("utf-8", { fatal: true }).decode(sampleBuf);
+      } catch (_) {
+        return "windows-1252";
+      }
+      // Si la cabecera declara explícitamente ANSI_1252 en planos antiguos (AutoCAD <2007), usar windows-1252
+      if (/AC101[2458]/i.test(ascii)) return "windows-1252";
+    }
+
+    // Prueba directa UTF-8 estricta en los primeros 64 KB
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(sampleBuf);
+      return "utf-8";
+    } catch (_) {
+      return "windows-1252";
+    }
+  } catch (_) {
+    return "utf-8";
+  }
+}
+
 async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   const nombreArchivo = file.name || "plano.dxf";
   const puebloFijo = inferirPuebloFijoDeArchivoDxf(nombreArchivo);
   const descartados = [];
   const descartadosSet = new Set();
 
-  const headBuf = await file.slice(0, 32).arrayBuffer();
-  const headStr = new TextDecoder("latin1").decode(headBuf);
-  if (headStr.indexOf("AutoCAD Binary DXF") === 0) {
+  const encoding = await detectarEncodingDxf(file);
+  if (encoding === "BINARY") {
     throw new Error(`"${nombreArchivo}" es un DXF Binario. Guárdalo en AutoCAD como DXF ASCII (texto).`);
   }
 
@@ -746,7 +778,13 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   }
 
   const CHUNK_SIZE = 4 * 1024 * 1024;
-  const decoder = new TextDecoder("utf-8");
+  let decoder;
+  try {
+    decoder = new TextDecoder(encoding);
+  } catch (_) {
+    decoder = new TextDecoder("utf-8");
+  }
+
   let offset = 0;
   let sobrante = "";
   const totalBytes = file.size || 1;
