@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=4.2" />
 </head>
 <body onclick="cerrarFlotantes()">
 
@@ -103,7 +103,7 @@
     </div>
   </div>
 
-  <!-- 3. CONFIRMACIÓN DE SUBIDA A DRIVE (INSTANTÁNEA) -->
+  <!-- 3. CONFIRMACIÓN DE SUBIDA A DRIVE -->
   <div id="confirmarSubidaModal" class="modal-overlay" onclick="document.getElementById('confirmarSubidaModal').style.display='none'">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="text-[15.5px] font-extrabold text-emerald-400 mb-1">☁️ Confirmar subida a Drive</div>
@@ -114,7 +114,7 @@
     </div>
   </div>
 
-  <!-- 4. VISOR ZOOM UNIVERSAL (CIERRE SOLO FUERA DE LA FOTO, CERRAR, ESC O ATRÁS) -->
+  <!-- 4. VISOR ZOOM UNIVERSAL -->
   <div id="zoomModal" class="modal-overlay !p-0">
     <div id="zoomViewport" class="zoom-viewport">
       <img id="zoomImg" class="zoom-img" src="" />
@@ -126,7 +126,7 @@
     <div id="zoomCaption" class="zoom-caption" style="display:none;"></div>
   </div>
 
-  <!-- 5. VACIAR LOTE ACTUAL (TOCAR FUERA = CANCELAR) -->
+  <!-- 5. VACIAR LOTE ACTUAL -->
   <div id="confirmarRestaurarModal" class="modal-overlay" onclick="document.getElementById('confirmarRestaurarModal').style.display='none'">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-11 h-11 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-3 text-red-400 text-lg">↺</div>
@@ -158,7 +158,7 @@
   <!-- 8. PANEL MINIMALISTA DE POTENCIA -->
   <div id="potenciaModal" class="modal-overlay" onclick="document.getElementById('potenciaModal').style.display='none'">
     <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="text-[15px] font-bold text-zinc-100 mb-3">📊 Potencia</div>
+      <div class="text-[15px] font-bold text-zinc-100 mb-3">📷 Potencia</div>
       <div class="grid grid-cols-2 gap-2.5">
         <button type="button" class="btn-cam-direct !min-h-[48px] !text-[13px]" onclick="elegirOpcionPotencia('HACER_FOTO')">📷 Cámara</button>
         <button type="button" class="btn-gal-wide !py-3 !text-[13px]" onclick="elegirOpcionPotencia('SUBIR_ARCHIVO')">🖼️ Galería</button>
@@ -192,8 +192,8 @@
     </div>
   </div>
 
-  <!-- 11. MODAL RENOMBRAR / MOVER EN DRIVE (CON RULETA + 4 CHIPS UNIFICADOS) -->
-  <div id="moverFotoModal" class="modal-overlay" onclick="cerrarModalMover()">
+  <!-- 11. MODAL RENOMBRAR / MOVER EN DRIVE (CON RULETA 3D + 4 CHIPS UNIFICADOS) -->
+  <div id="moverFotoModal" class="modal-overlay" onclick="if(!window.__ftthWheelJustInteracted) cerrarModalMover()">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-2">
         <span class="text-[15px] font-extrabold text-sky-400">✏️ Renombrar / Mover en Drive</span>
@@ -277,7 +277,7 @@
     <div id="bannerCompletandoCaja" style="display:none;" class="completing-banner">
       <div>
         <div class="completing-sub">Completando elemento del Listado</div>
-        <div id="tituloGrandeCompletando" class="completing-big">CTO   17-36</div>
+        <div id="tituloGrandeCompletando" class="completing-big">CTO 17-36</div>
       </div>
       <button type="button" class="completing-exit" onclick="salirModoCompletar()">✕ Salir</button>
     </div>
@@ -313,7 +313,7 @@
     <input type="file" id="cardGalMultiInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'CARD_MULTI')" />
     <input type="file" id="paqueteInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'PAQUETE')" />
 
-    <!-- 4 BOTONES: 1 TOQUE = CÁMARA | MANTENER 0,6s = GALERÍA -->
+    <!-- 4 BOTONES CON ICONO CÁMARA UNIFORME -->
     <div class="cam-4-grid">
       <button id="btnTop_Abierta" class="btn-cam-direct" data-vista="Abierta" oncontextmenu="return false">
         <span class="hold-progress"></span>
@@ -329,7 +329,7 @@
       </button>
       <button id="btnTop_Potencia" class="btn-cam-direct" data-vista="Potencia" oncontextmenu="return false">
         <span class="hold-progress"></span>
-        <span class="cam-icon" id="icoTop_Potencia">📊</span>
+        <span class="cam-icon" id="icoTop_Potencia">📷</span>
         <span>Potencia</span>
         <span class="cam-sub" id="subTop_Potencia"></span>
       </button>
@@ -340,7 +340,7 @@
         <span class="cam-sub" id="subTop_Panorámica"></span>
       </button>
     </div>
-    <div class="cam-hint-bar">1 toque: Cámara · Mantener: Galería (en PC: clic derecho)</div>
+    <div class="cam-hint-bar">Un toque abre Cámara · Mantén pulsado abre galería</div>
 
     <button class="btn-gal-wide" onclick="abrirPaqueteFotos()">
       🖼️ Añadir varias fotos
@@ -381,7 +381,7 @@
       <div id="mapaCercanos" style="height:100%; width:100%;"></div>
 
       <div class="map-top-search">
-        <input type="text" id="mapaBuscarInput" placeholder="🔍 Buscar calle o código (ej. 17-37)..." onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
+        <input type="text" id="mapaBuscarInput" placeholder="🔍 Buscar calle o código (ej. CTO 17-37)..." onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
         <button type="button" class="small-btn !bg-sky-600 !border-none !text-white !px-3.5 shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
       </div>
 
@@ -412,7 +412,7 @@
     </div>
   </div>
 
-  <!-- ==================== PESTAÑA 3: LISTADO (EMPALMES R.A. / NODOS + BUSCADOR + CERCANAS) ==================== -->
+  <!-- ==================== PESTAÑA 3: LISTADO ==================== -->
   <div id="vistaListado" style="display:none;">
     <div class="box !p-3">
       <div class="excel-toolbar">
@@ -423,18 +423,20 @@
             </button>
             <div id="menuEstadoPueblo" class="custom-dd-menu left-0 w-full" onclick="event.stopPropagation()"></div>
           </div>
-          <input type="search" id="inputBuscarListado" placeholder="🔍 Buscar código..." class="!w-[138px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
+          <input type="search" id="inputBuscarListado" placeholder="🔍 CTO 3 2, N-15..." class="!w-[144px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
           <button type="button" class="small-btn !py-2 !px-2.5 shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar desde Drive">🔄</button>
         </div>
 
-        <div class="flex gap-2 items-center">
-          <div class="excel-switch flex-1">
-            <button type="button" id="btnOrdenNodo" class="active" onclick="cambiarOrdenListado('NODO')">🔢 Por nodo</button>
-            <button type="button" id="btnOrdenCerca" onclick="cambiarOrdenListado('CERCA')">📍 Más cercanas</button>
-          </div>
-          <button type="button" id="btnOcultarCompletados" class="small-btn !py-2 !px-2.5 shrink-0" onclick="toggleOcultarCompletados()">
-            Solo pendientes
-          </button>
+        <div class="excel-switch">
+          <button type="button" id="btnOrdenNodo" class="active" onclick="cambiarOrdenListado('NODO')">🔢 Por nodo</button>
+          <button type="button" id="btnOrdenCerca" onclick="cambiarOrdenListado('CERCA')">📍 Más cercanas</button>
+        </div>
+
+        <!-- Filtro claro de 3 estados -->
+        <div class="estado-filter-3">
+          <button type="button" id="btnEstadoTodas" class="estado-filter-btn active" onclick="cambiarFiltroEstadoListado('TODAS')">Ver todas</button>
+          <button type="button" id="btnEstadoPendientes" class="estado-filter-btn" onclick="cambiarFiltroEstadoListado('PENDIENTES')">🟠 Pendientes</button>
+          <button type="button" id="btnEstadoCompletadas" class="estado-filter-btn" onclick="cambiarFiltroEstadoListado('COMPLETADAS')">🟢 Completadas</button>
         </div>
 
         <div id="filtrosCercanasBar" class="cercanas-filter-bar" style="display:none;"></div>
@@ -454,8 +456,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js"></script>
-  <script src="./mapa-dxf.js"></script>
-  <script src="./app.js"></script>
+  <script src="./core.js?v=4.2"></script>
+  <script src="./ruleta.js?v=4.2"></script>
+  <script src="./mapa-dxf.js?v=4.2"></script>
+  <script src="./app.js?v=4.2"></script>
 </body>
 </html>
