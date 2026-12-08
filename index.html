@@ -34,7 +34,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=4.3" />
+  <link rel="stylesheet" href="./styles.css?v=4.4" />
 </head>
 <body>
 
@@ -133,6 +133,16 @@
       <div class="text-[15px] font-bold text-zinc-100 mb-1.5 leading-snug">¿Vaciar las fotos pendientes de Captura?</div>
       <div class="text-[11.5px] text-zinc-400 mb-4">Se guarda una copia en Copias (5). Tus fotos de Drive no se tocan.</div>
       <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-red-500 !to-red-600 !border-red-400/50" onclick="ejecutarRestauracionPaginaConfirmada()">Sí, vaciar lote</button>
+    </div>
+  </div>
+
+  <!-- 5B. CERRAR CAJA INDIVIDUAL -->
+  <div id="confirmarCerrarCajaModal" class="modal-overlay" onclick="document.getElementById('confirmarCerrarCajaModal').style.display='none'">
+    <div class="modal-box text-center" onclick="event.stopPropagation()">
+      <div class="w-11 h-11 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-3 text-red-400 text-lg font-bold">✕</div>
+      <div id="tituloConfirmarCerrarCaja" class="text-[15px] font-bold text-zinc-100 mb-1.5 leading-snug">¿Cerrar esta caja?</div>
+      <div id="textoConfirmarCerrarCaja" class="text-[11.5px] text-zinc-400 mb-4">Se quitará esta caja de Captura. Tus fotos de Drive no se tocan.</div>
+      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-red-500 !to-red-600 !border-red-400/50" onclick="ejecutarCerrarCajaConfirmada()">Sí, cerrar caja</button>
     </div>
   </div>
 
@@ -447,9 +457,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=4.3"></script>
-  <script src="./ruleta.js?v=4.3"></script>
-  <script src="./mapa-dxf.js?v=4.3"></script>
-  <script src="./app.js?v=4.3"></script>
+  <script src="./core.js?v=4.4"></script>
+  <script src="./ruleta.js?v=4.4"></script>
+  <script src="./mapa-dxf.js?v=4.4"></script>
+  <script src="./app.js?v=4.4"></script>
 </body>
 </html>
