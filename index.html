@@ -34,9 +34,9 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=4.2" />
+  <link rel="stylesheet" href="./styles.css?v=4.3" />
 </head>
-<body onclick="cerrarFlotantes()">
+<body>
 
   <!-- 0. DESBLOQUEO PIN EQUIPO -->
   <div id="pinModal" class="modal-overlay" style="z-index:10050;">
@@ -298,15 +298,6 @@
       <span id="ocrStatusHint" class="text-[10.5px] font-mono text-zinc-500">OCR listo</span>
     </div>
 
-    <!-- Barra clara de destino para los 4 botones de cámara -->
-    <div id="destinoCapturaBar" class="destino-bar" style="display:none;">
-      <div class="text-[11.5px] text-sky-100 truncate">
-        <span class="text-sky-400 font-bold">Destino:</span>
-        <span id="destinoCapturaTexto" class="font-mono font-extrabold">Nueva caja</span>
-      </div>
-      <button type="button" id="btnNuevaCajaCaptura" class="small-btn !py-1 !px-2.5 !text-[11px] !bg-sky-600/35 !border-sky-400/50 !text-sky-100 shrink-0" onclick="event.stopPropagation(); crearNuevaCajaVaciaActiva()">+ Nueva caja</button>
-    </div>
-
     <!-- Inputs ocultos -->
     <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="archivosSeleccionados(event, 'CAMARA')" />
     <input type="file" id="vistaFileInput" accept="image/*" style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
@@ -423,7 +414,7 @@
             </button>
             <div id="menuEstadoPueblo" class="custom-dd-menu left-0 w-full" onclick="event.stopPropagation()"></div>
           </div>
-          <input type="search" id="inputBuscarListado" placeholder="🔍 CTO 3 2, N-15..." class="!w-[144px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
+          <input type="search" id="inputBuscarListado" placeholder="🔍 CTO 13 1, N-05..." class="!w-[144px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
           <button type="button" class="small-btn !py-2 !px-2.5 shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar desde Drive">🔄</button>
         </div>
 
@@ -456,9 +447,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=4.2"></script>
-  <script src="./ruleta.js?v=4.2"></script>
-  <script src="./mapa-dxf.js?v=4.2"></script>
-  <script src="./app.js?v=4.2"></script>
+  <script src="./core.js?v=4.3"></script>
+  <script src="./ruleta.js?v=4.3"></script>
+  <script src="./mapa-dxf.js?v=4.3"></script>
+  <script src="./app.js?v=4.3"></script>
 </body>
 </html>
