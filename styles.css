@@ -284,7 +284,7 @@ select:focus, input:focus {
 .cam-hint-bar {
   text-align: center;
   font-size: 10.5px;
-  color: #71717a;
+  color: #a1a1aa;
   margin-bottom: 8px;
   font-weight: 500;
 }
@@ -501,20 +501,22 @@ select:focus, input:focus {
 }
 .cand-chip:active { transform: scale(0.95); }
 
-/* ==================== RULETA CILÍNDRICA UNIFICADA (PC + TÁCTIL + TECLADO AL TOCAR) ==================== */
+/* ==================== RULETA CILÍNDRICA 3D (RULETA.JS) ==================== */
 .wheel-drawer {
-  background: #07070a;
-  border: 1px solid rgba(56, 189, 248, 0.36);
-  border-radius: 14px;
+  background: #07070b;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  border-radius: 15px;
   padding: 10px 10px 8px 10px;
   margin-bottom: 10px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 .wheel-grid {
   display: grid;
-  grid-template-columns: 1.25fr 1fr 1.05fr;
+  grid-template-columns: 1.28fr 1fr 1.05fr;
   gap: 8px;
   align-items: center;
-  max-width: 350px;
+  max-width: 356px;
   margin-inline: auto;
 }
 .wheel-col-label {
@@ -527,95 +529,130 @@ select:focus, input:focus {
   text-transform: uppercase;
 }
 .wheel-col-shell {
-  background: linear-gradient(180deg, #0b0b10 0%, #14141d 50%, #0b0b10 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
+  background: linear-gradient(180deg, #060609 0%, #151520 50%, #060609 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 13px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  box-shadow: inset 0 10px 16px -8px rgba(0, 0, 0, 0.9), inset 0 -10px 16px -8px rgba(0, 0, 0, 0.9);
 }
 .wheel-arrow-btn {
   width: 100%;
-  height: 20px;
+  height: 22px;
   border: none;
   background: rgba(255, 255, 255, 0.04);
   color: #7dd3fc;
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 800;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   user-select: none;
+  transition: background 0.12s;
 }
-.wheel-arrow-btn:hover { background: rgba(56, 189, 248, 0.18); color: #ffffff; }
-.wheel-arrow-btn:active { background: rgba(56, 189, 248, 0.3); }
+.wheel-arrow-btn:hover { background: rgba(56, 189, 248, 0.2); color: #ffffff; }
+.wheel-arrow-btn:active { background: rgba(56, 189, 248, 0.35); }
 
-.wheel-drum-wrap {
+.wheel-viewport {
   position: relative;
-  height: 96px;
+  height: 114px; /* 3 * 38px */
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  perspective: 320px;
 }
-.wheel-drum-wrap::after {
+.wheel-viewport.dragging {
+  cursor: grabbing;
+}
+.wheel-viewport::before,
+.wheel-viewport::after {
   content: "";
   position: absolute;
-  left: 3px; right: 3px; top: 32px; height: 32px;
-  background: rgba(56, 189, 248, 0.12);
-  border-top: 1px solid rgba(56, 189, 248, 0.55);
-  border-bottom: 1px solid rgba(56, 189, 248, 0.55);
-  border-radius: 7px;
+  left: 0;
+  right: 0;
+  height: 36px;
+  z-index: 6;
   pointer-events: none;
 }
-.wheel-drum {
-  height: 96px;
-  overflow-y: scroll;
-  scroll-snap-type: y mandatory;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-  cursor: grab;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 74%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, black 26%, black 74%, transparent 100%);
+.wheel-viewport::before {
+  top: 0;
+  background: linear-gradient(to bottom, rgba(7, 7, 11, 0.92) 0%, rgba(7, 7, 11, 0.15) 100%);
 }
-.wheel-drum.dragging {
-  cursor: grabbing;
-  scroll-snap-type: none;
+.wheel-viewport::after {
+  bottom: 0;
+  background: linear-gradient(to top, rgba(7, 7, 11, 0.92) 0%, rgba(7, 7, 11, 0.15) 100%);
 }
-.wheel-drum::-webkit-scrollbar { display: none; }
-.wheel-spacer { height: 32px; }
+
+.wheel-band {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 38px;
+  height: 38px;
+  background: rgba(56, 189, 248, 0.13);
+  border-top: 1.5px solid rgba(56, 189, 248, 0.65);
+  border-bottom: 1.5px solid rgba(56, 189, 248, 0.65);
+  border-radius: 8px;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.12);
+}
+
+.wheel-track {
+  position: relative;
+  z-index: 5;
+  will-change: transform;
+}
+
 .wheel-item {
-  height: 32px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
-  scroll-snap-align: center;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   color: #71717a;
-  cursor: pointer;
-  user-select: none;
-}
-.wheel-item.selected {
-  color: #ffffff;
-  font-size: 13.5px;
-  font-weight: 800;
+  opacity: 0.22;
+  transform: scale(0.8);
+  transition: transform 140ms ease, opacity 140ms ease, color 140ms ease;
   font-family: 'JetBrains Mono', 'Inter', sans-serif;
 }
+.wheel-item.w-far {
+  opacity: 0.28;
+  transform: scale(0.82);
+}
+.wheel-item.w-near {
+  opacity: 0.68;
+  color: #a1a1aa;
+  transform: scale(0.92);
+}
+.wheel-item.w-center {
+  opacity: 1;
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 800;
+  transform: scale(1.06);
+}
+
 .wheel-inline-input {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  top: 32px;
-  height: 32px;
-  width: calc(100% - 6px) !important;
+  left: 4px;
+  right: 4px;
+  top: 38px;
+  height: 38px;
+  width: calc(100% - 8px) !important;
   padding: 0 4px !important;
   text-align: center;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 14px !important;
+  font-size: 15px !important;
   font-weight: 800 !important;
-  background: #0c1724 !important;
+  background: #0c1828 !important;
   color: #38bdf8 !important;
-  border: 1.5px solid #38bdf8 !important;
-  border-radius: 7px !important;
-  z-index: 25;
+  border: 2px solid #38bdf8 !important;
+  border-radius: 8px !important;
+  z-index: 30;
 }
 .wheel-hint {
   text-align: center;
@@ -722,14 +759,26 @@ select:focus, input:focus {
 
 .ocr-badge {
   position: absolute; top: 10px; left: 10px;
-  background: rgba(9, 9, 11, 0.9);
+  background: rgba(9, 9, 11, 0.92);
   color: #38bdf8;
   font-size: 9.5px; font-weight: 700;
-  padding: 2px 7px; border-radius: 9999px;
-  border: 1px solid rgba(56, 189, 248, 0.5);
+  padding: 2.5px 7px; border-radius: 9999px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
   z-index: 5;
+  font-family: 'JetBrains Mono', monospace;
 }
+.ocr-badge.clickable {
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+.ocr-badge.clickable:hover {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #7dd3fc;
+}
+.ocr-badge.clickable:active { transform: scale(0.93); }
 .ocr-badge.err { color: #fca5a5; border-color: rgba(248, 113, 113, 0.55); cursor: pointer; }
+
 .blur-badge {
   position: absolute; top: 96px; left: 10px;
   background: rgba(120, 53, 15, 0.92);
@@ -938,7 +987,7 @@ select:focus, input:focus {
   border: 1px solid rgba(255, 255, 255, 0.5) !important;
   border-radius: 6px !important;
   font-family: 'JetBrains Mono', monospace !important;
-  font-size: 10.5px !important;
+  font-size: 10px !important;
   font-weight: 800 !important;
   padding: 1px 5px !important;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.85) !important;
@@ -947,7 +996,7 @@ select:focus, input:focus {
 .ftth-map-label.pend { border-color: #fbbf24 !important; color: #fde68a !important; }
 .ftth-map-label::before { display: none !important; }
 
-/* ==================== PESTAÑA 3: LISTADO (EMPALMES R.A. / NODOS + CERCANAS) ==================== */
+/* ==================== PESTAÑA 3: LISTADO ==================== */
 .excel-toolbar {
   display: flex;
   flex-direction: column;
@@ -975,6 +1024,43 @@ select:focus, input:focus {
 .excel-switch button.active {
   background: #23232c;
   color: #38bdf8;
+}
+
+/* Selector claro de 3 estados: Todas | Pendientes | Completadas */
+.estado-filter-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: #09090b;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.estado-filter-btn {
+  padding: 6px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #a1a1aa;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s;
+}
+.estado-filter-btn.active {
+  background: #252530;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.estado-filter-btn.active-pend {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.55);
+}
+.estado-filter-btn.active-ok {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.55);
 }
 
 .cercanas-filter-bar {
@@ -1023,25 +1109,26 @@ select:focus, input:focus {
 .nodo-subtabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 5px;
-  padding: 7px 10px;
+  gap: 6px;
+  padding: 9px 10px;
   background: #0e0e14;
   border-bottom: 1px solid rgba(255, 255, 255, 0.09);
 }
 .nodo-subtab-btn {
-  padding: 7px 8px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 9px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
   background: #16161f;
-  color: #a1a1aa;
-  font-size: 12px;
+  color: #d4d4d8;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
+  transition: all 0.14s;
 }
 .nodo-subtab-btn.active {
-  background: rgba(56, 189, 248, 0.2);
-  border-color: rgba(56, 189, 248, 0.65);
-  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #ffffff;
 }
 .node-pill-btn {
   flex: 0 0 auto;
@@ -1062,7 +1149,7 @@ select:focus, input:focus {
 
 .excel-head {
   display: grid;
-  grid-template-columns: 1.12fr 1.18fr 0.7fr;
+  grid-template-columns: 1.24fr 1.08fr 0.68fr;
   padding: 8px 12px;
   background: #18181f;
   border-bottom: 1px solid var(--border);
@@ -1079,15 +1166,15 @@ select:focus, input:focus {
 
 .excel-row {
   display: grid;
-  grid-template-columns: 1.12fr 1.18fr 0.7fr;
+  grid-template-columns: 1.24fr 1.08fr 0.68fr;
   align-items: center;
   padding: 10px 12px;
   cursor: pointer;
   transition: background 0.12s;
 }
 .excel-row:hover { background: rgba(255, 255, 255, 0.03); }
-.excel-code-ok { color: var(--green); font-family: 'JetBrains Mono', monospace; font-weight: 800; font-size: 13px; }
-.excel-code-pend { color: var(--amber); font-family: 'JetBrains Mono', monospace; font-weight: 800; font-size: 13px; }
+.excel-code-ok { color: var(--green); font-family: 'JetBrains Mono', monospace; font-weight: 800; font-size: 12.5px; }
+.excel-code-pend { color: var(--amber); font-family: 'JetBrains Mono', monospace; font-weight: 800; font-size: 12.5px; }
 
 .excel-v-pills {
   display: flex;
