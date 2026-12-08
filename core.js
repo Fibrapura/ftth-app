@@ -1,10 +1,11 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.1 — CORE.JS
-// Red (/exec + fallback), PINs, Catálogo Oficial, CTO 99-999, EXIF, GPS y Zoom
+// FTTH STUDIO PRO v4.2 — CORE.JS
+// Red (/exec), GPS doble nivel, EXIF con respaldo binario, CTO 99-999,
+// huella anti-duplicados, Zoom universal y pila de navegación Atrás real
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
-const EXEC_URL_REV = "v4.1";
+const EXEC_URL_REV = "v4.2";
 
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
   localStorage.removeItem("ftth_script_url");
@@ -17,6 +18,7 @@ const PREFIJOS_OFICIALES = [
   "ANTS", "CAMH", "SISI", "VERA", "TURR", "GARR", "SJT", "VPLA", "GALL", "MOJC",
   "AGUI", "RNDA", "ALFC", "BEAS", "CNLS", "FLOR", "GJS", "HSAN", "SANJ", "ZAID"
 ];
+window.PREFIJOS_OFICIALES = PREFIJOS_OFICIALES;
 
 const CATALOGO_PUEBLOS_BASE = [
   { provincia: "Almería", pueblo: "Antas", prefijo: "ANTS", lat: 37.245, lng: -1.917 },
@@ -49,7 +51,7 @@ window.FTTH_STATE = {
   pueblosCatalogo: [...CATALOGO_PUEBLOS_BASE],
   diccionarioGps: { actualizado: null, porPueblo: {} },
   registrosDrivePorPueblo: {},
-  gpsLive: { lat: null, lng: null, acc: null, ts: 0, ok: false },
+  gpsLive: { lat: null, lng: null, acc: null, ts: 0, ok: false, highAcc: false },
   zoom: {
     lista: [],
     idx: 0,
@@ -109,7 +111,7 @@ function vibrarCorto(ms = 28) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
 }
 
-// ==================== REGLAMENTO ESTRICTO DE CÓDIGOS (CTO 99-999, RESTO 99) ====================
+// ==================== REGLAMENTO Y FORMATO VISUAL UNIFICADO (CTO 99-999, RESTO 99) ====================
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
@@ -132,8 +134,8 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 3) CTO: XX-XX (01..99) o XX-XXX (100..999)
-  m = padded.match(/(?:^|[^A-Z0-9-])(\d{2})\s*-\s*(\d{2,3})(?=$|[^A-Z0-9-])/);
+  // 3) CTO: XX-XX (01..99) o XX-XXX (100..999), con o sin prefijo "CTO"
+  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO\s+)?(\d{2})\s*-\s*(\d{2,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     const ok2 = m[2].length === 2 && n2 >= 1 && n2 <= 99;
@@ -162,11 +164,32 @@ function etiquetaTipoElemento(tipo) {
   return "CTO";
 }
 
+// Formato visible estándar en toda la app:
+// CTO -> "CTO 15-63" | Nodo -> "N-15" | Empalme RD -> "E-15-05" | Empalme RA -> "E-VPLA-02"
+function formatearCodigoVisible(tipo, codigo) {
+  const cod = String(codigo || "").trim();
+  if (!cod) return tipo === "CTO" ? "CTO Sin código" : `${etiquetaTipoElemento(tipo)} Sin código`;
+  const tipoReal = tipo || (normalizarCodigoStrict(cod)?.tipo) || "CTO";
+  if (tipoReal === "CTO") {
+    return /^CTO\s+/i.test(cod) ? cod.toUpperCase() : `CTO ${cod}`;
+  }
+  return cod;
+}
+
+// Título con tipo legible para cabeceras y popups (evita "CTO CTO 15-63")
+function formatearTituloElemento(tipo, codigo) {
+  const cod = String(codigo || "").trim();
+  if (!cod) return `${etiquetaTipoElemento(tipo)} · Sin código`;
+  if (tipo === "CTO") return formatearCodigoVisible("CTO", cod);
+  return `${etiquetaTipoElemento(tipo)} ${cod}`;
+}
+
 function textoConArticuloElemento(tipo, codigo) {
-  if (tipo === "EMPALME_RD") return `el Empalme RD ${codigo}`;
-  if (tipo === "EMPALME_RA") return `el Empalme RA ${codigo}`;
-  if (tipo === "NODO") return `el Nodo ${codigo}`;
-  return `la CTO ${codigo}`;
+  const vis = formatearCodigoVisible(tipo, codigo);
+  if (tipo === "EMPALME_RD") return `el Empalme RD ${vis}`;
+  if (tipo === "EMPALME_RA") return `el Empalme RA ${vis}`;
+  if (tipo === "NODO") return `el Nodo ${vis}`;
+  return `la ${vis}`;
 }
 
 function textoMoverElemento(tipo) {
@@ -187,7 +210,6 @@ function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
     const pref = PREFIJOS_OFICIALES.includes(prefijoRA) ? prefijoRA : "VPLA";
     return `E-${pref}-${c}`;
   }
-  // CTO: 01..99 (2 dígitos), 100..999 (3 dígitos)
   const cNum = Math.max(1, Math.min(999, Number(numCaja) || 1));
   const cStr = cNum < 100 ? String(cNum).padStart(2, "0") : String(cNum);
   return `${n}-${cStr}`;
@@ -424,7 +446,7 @@ async function apiGet(paramsObj, timeoutMs = 25000) {
   }
 }
 
-async function apiPost(payloadObj, timeoutMs = 35000) {
+async function apiPost(payloadObj, timeoutMs = 42000) {
   const body = JSON.stringify({ ...payloadObj, pin: payloadObj.pin !== undefined ? payloadObj.pin : FTTH_STATE.pin });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -592,7 +614,82 @@ async function forzarRecargaPWA() {
   window.location.reload(true);
 }
 
-// ==================== EXIF Y COMPRESIÓN DE IMÁGENES ====================
+// ==================== EXIF (CON RESPALDO BINARIO PURO) Y COMPRESIÓN + HUELLA VISUAL ====================
+async function leerExifJpegFallback(file) {
+  try {
+    const buf = await file.slice(0, 131072).arrayBuffer();
+    const view = new DataView(buf);
+    if (view.byteLength < 12 || view.getUint16(0, false) !== 0xFFD8) return null;
+
+    let offset = 2;
+    while (offset + 4 < view.byteLength) {
+      const marker = view.getUint16(offset, false);
+      offset += 2;
+      if (marker === 0xFFE1) {
+        const len = view.getUint16(offset, false);
+        if (offset + 8 > view.byteLength) return null;
+        if (view.getUint32(offset + 2, false) === 0x45786966) {
+          const tiffStart = offset + 8;
+          const little = view.getUint16(tiffStart, false) === 0x4949;
+          const firstIfd = view.getUint32(tiffStart + 4, little);
+          const ifd0 = tiffStart + firstIfd;
+          if (ifd0 + 2 > view.byteLength) return null;
+          const entries = view.getUint16(ifd0, little);
+          let gpsIfdOffset = null;
+          for (let i = 0; i < entries; i++) {
+            const ent = ifd0 + 2 + i * 12;
+            if (ent + 12 > view.byteLength) break;
+            if (view.getUint16(ent, little) === 0x8825) {
+              gpsIfdOffset = tiffStart + view.getUint32(ent + 8, little);
+              break;
+            }
+          }
+          if (!gpsIfdOffset || gpsIfdOffset + 2 > view.byteLength) return null;
+
+          const gpsEntries = view.getUint16(gpsIfdOffset, little);
+          let latRef = "N", lngRef = "E", latArr = null, lngArr = null;
+          const leerRacionales3 = (off) => {
+            if (off + 24 > view.byteLength) return null;
+            const out = [];
+            for (let k = 0; k < 3; k++) {
+              const num = view.getUint32(off + k * 8, little);
+              const den = view.getUint32(off + k * 8 + 4, little);
+              out.push(den ? num / den : 0);
+            }
+            return out;
+          };
+
+          for (let i = 0; i < gpsEntries; i++) {
+            const ent = gpsIfdOffset + 2 + i * 12;
+            if (ent + 12 > view.byteLength) break;
+            const tag = view.getUint16(ent, little);
+            if (tag === 1) latRef = String.fromCharCode(view.getUint8(ent + 8));
+            else if (tag === 2) latArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
+            else if (tag === 3) lngRef = String.fromCharCode(view.getUint8(ent + 8));
+            else if (tag === 4) lngArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
+          }
+          if (latArr && lngArr) {
+            let lat = latArr[0] + latArr[1] / 60 + latArr[2] / 3600;
+            let lng = lngArr[0] + lngArr[1] / 60 + lngArr[2] / 3600;
+            if (latRef === "S") lat = -lat;
+            if (lngRef === "W") lng = -lng;
+            if (isFinite(lat) && isFinite(lng) && (Math.abs(lat) > 0.01 || Math.abs(lng) > 0.01)) {
+              return { lat, lng };
+            }
+          }
+        }
+        offset += len;
+      } else if ((marker & 0xFF00) !== 0xFF00) {
+        break;
+      } else {
+        const len = view.getUint16(offset, false);
+        offset += len;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 async function leerExifFoto(file) {
   let lat = null, lng = null, dateMs = null, hasCameraMeta = false, hasExifDate = false;
   try {
@@ -617,13 +714,24 @@ async function leerExifFoto(file) {
     }
   } catch (_) {}
 
+  if (lat === null || lng === null) {
+    const fb = await leerExifJpegFallback(file);
+    if (fb) {
+      lat = fb.lat;
+      lng = fb.lng;
+    }
+  }
+
   if (!dateMs) dateMs = file.lastModified || Date.now();
 
-  return { lat, lng, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "" };
+  return { lat, lng, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "", fileSize: file.size || 0 };
 }
 
-function calcularNitidezCanvas(source, srcW, srcH) {
+function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
+  let blurScore = 999;
+  let dHash = "";
   try {
+    // 1) Nitidez (Laplaciano 128x128)
     const size = 128;
     const c = document.createElement("canvas");
     c.width = size;
@@ -646,10 +754,45 @@ function calcularNitidezCanvas(source, srcW, srcH) {
       }
     }
     const mean = sum / n;
-    return (sumSq / n) - (mean * mean);
-  } catch (_) {
-    return 999;
+    blurScore = (sumSq / n) - (mean * mean);
+
+    // 2) Huella visual dHash 9x8 (64 bits -> 16 hex) para detectar fotos repetidas
+    const hc = document.createElement("canvas");
+    hc.width = 9;
+    hc.height = 8;
+    const hctx = hc.getContext("2d", { willReadFrequently: true });
+    hctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, 9, 8);
+    const hdata = hctx.getImageData(0, 0, 9, 8).data;
+    let nibble = 0, bitPos = 0;
+    const hexChars = [];
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        const i1 = (y * 9 + x) * 4;
+        const i2 = (y * 9 + x + 1) * 4;
+        const g1 = hdata[i1] * 0.3 + hdata[i1 + 1] * 0.59 + hdata[i1 + 2] * 0.11;
+        const g2 = hdata[i2] * 0.3 + hdata[i2 + 1] * 0.59 + hdata[i2 + 2] * 0.11;
+        nibble = (nibble << 1) | (g1 > g2 ? 1 : 0);
+        bitPos++;
+        if (bitPos === 4) {
+          hexChars.push(nibble.toString(16));
+          nibble = 0;
+          bitPos = 0;
+        }
+      }
+    }
+    dHash = hexChars.join("");
+  } catch (_) {}
+  return { blurScore, dHash };
+}
+
+function distanciaHammingHex(h1, h2) {
+  if (!h1 || !h2 || h1.length !== h2.length) return 99;
+  let dist = 0;
+  for (let i = 0; i < h1.length; i++) {
+    let x = parseInt(h1[i], 16) ^ parseInt(h2[i], 16);
+    while (x) { dist += x & 1; x >>= 1; }
   }
+  return dist;
 }
 
 async function decodificarImagen(fileOrBlob) {
@@ -684,12 +827,12 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
     if (mejorarContraste) ctx.filter = "contrast(1.16) saturate(1.06)";
     ctx.drawImage(dec.source, 0, 0, w, h);
 
-    const blurScore = mejorarContraste ? 999 : calcularNitidezCanvas(dec.source, dec.width, dec.height);
+    const analisis = mejorarContraste ? { blurScore: 999, dHash: "" } : analizarNitidezYHuellaCanvas(dec.source, dec.width, dec.height);
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64 = dataUrl.split(",")[1];
     const blob = await new Promise(res => canvas.toBlob(b => res(b), "image/jpeg", quality));
 
-    return { blob, base64, dataUrl, width: w, height: h, blurScore };
+    return { blob, base64, dataUrl, width: w, height: h, blurScore: analisis.blurScore, dHash: analisis.dHash };
   } finally {
     dec.cleanup();
   }
@@ -704,7 +847,7 @@ function blobToBase64(blob) {
   });
 }
 
-// ==================== GPS EN VIVO Y GEOLOCALIZACIÓN ====================
+// ==================== GPS EN VIVO ROBUSTO (DOBLE NIVEL: RÁPIDO + ALTA PRECISIÓN) ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -720,35 +863,77 @@ function formatearDistanciaHumana(metros) {
   return `${Math.round(metros)} m`;
 }
 
+let _gpsWatchId = null;
+
+function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
+  const acc = Math.round(pos.coords.accuracy || 0);
+  const ahora = Date.now();
+  const prev = FTTH_STATE.gpsLive;
+
+  // No degradar una lectura precisa reciente (<15 s) con una lectura imprecisa de red
+  if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 15000 && acc > (prev.acc * 2)) {
+    return;
+  }
+
+  FTTH_STATE.gpsLive = {
+    lat: pos.coords.latitude,
+    lng: pos.coords.longitude,
+    acc: acc,
+    ts: ahora,
+    ok: true,
+    highAcc: esAltaPrecision || acc <= 40
+  };
+
+  const dot = document.getElementById("gpsLiveDot");
+  const txt = document.getElementById("gpsLiveText");
+  if (dot) dot.style.backgroundColor = acc <= 35 ? "#34d399" : "#fbbf24";
+  if (txt) txt.textContent = acc >= 1000 ? `GPS ±${(acc / 1000).toFixed(1)} km` : `GPS ±${acc} m`;
+  if (typeof window.onGpsActualizado === "function") window.onGpsActualizado(FTTH_STATE.gpsLive);
+}
+
 function iniciarGpsVivo() {
   if (!navigator.geolocation) {
     const txt = document.getElementById("gpsLiveText");
     if (txt) txt.textContent = "GPS no disponible";
     return;
   }
-  navigator.geolocation.watchPosition(
-    pos => {
-      FTTH_STATE.gpsLive = {
-        lat: pos.coords.latitude,
-        lng: pos.coords.longitude,
-        acc: Math.round(pos.coords.accuracy || 0),
-        ts: Date.now(),
-        ok: true
-      };
-      const dot = document.getElementById("gpsLiveDot");
-      const txt = document.getElementById("gpsLiveText");
-      if (dot) dot.style.backgroundColor = FTTH_STATE.gpsLive.acc <= 25 ? "#34d399" : "#fbbf24";
-      if (txt) txt.textContent = `GPS ±${FTTH_STATE.gpsLive.acc} m`;
-      if (typeof window.onGpsActualizado === "function") window.onGpsActualizado(FTTH_STATE.gpsLive);
-    },
-    () => {
-      const dot = document.getElementById("gpsLiveDot");
-      const txt = document.getElementById("gpsLiveText");
-      if (dot) dot.style.backgroundColor = "#f87171";
-      if (txt) txt.textContent = "Sin señal GPS";
-    },
-    { enableHighAccuracy: true, maximumAge: 6000, timeout: 15000 }
+
+  // 1) Lectura rápida inmediata por Wi-Fi/red (ideal para PC e interiores)
+  navigator.geolocation.getCurrentPosition(
+    pos => aplicarPosicionGpsVivo(pos, false),
+    () => {},
+    { enableHighAccuracy: false, maximumAge: 60000, timeout: 7000 }
   );
+
+  // 2) Seguimiento continuo de alta precisión con fallback automático a red
+  const arrancarWatch = (highAcc) => {
+    if (_gpsWatchId !== null) {
+      try { navigator.geolocation.clearWatch(_gpsWatchId); } catch (_) {}
+    }
+    _gpsWatchId = navigator.geolocation.watchPosition(
+      pos => aplicarPosicionGpsVivo(pos, highAcc),
+      err => {
+        if (highAcc && err && err.code !== 1) {
+          // Si falla alta precisión (timeout o señal débil en PC/garaje), bajar a modo red sin quedarse muerto
+          arrancarWatch(false);
+          return;
+        }
+        if (!FTTH_STATE.gpsLive.ok) {
+          const dot = document.getElementById("gpsLiveDot");
+          const txt = document.getElementById("gpsLiveText");
+          if (dot) dot.style.backgroundColor = "#f87171";
+          if (txt) txt.textContent = err && err.code === 1 ? "Permiso GPS denegado" : "Sin señal GPS";
+        }
+      },
+      {
+        enableHighAccuracy: highAcc,
+        maximumAge: highAcc ? 8000 : 30000,
+        timeout: highAcc ? 14000 : 20000
+      }
+    );
+  };
+
+  arrancarWatch(true);
 }
 
 function buscarPuebloYCercanosPorGps(lat, lng) {
@@ -786,11 +971,12 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
     };
   }
 
+  // Respaldo ampliado a 18 km para pedanías y zonas periféricas
   let mejor = null;
   CATALOGO_PUEBLOS_BASE.forEach(p => {
     if (typeof p.lat === "number" && typeof p.lng === "number") {
       const d = distanciaMetros(lat, lng, p.lat, p.lng);
-      if (d <= 8000 && (!mejor || d < mejor.dist)) {
+      if (d <= 18000 && (!mejor || d < mejor.dist)) {
         mejor = { pueblo: p.pueblo, provincia: p.provincia, distMin: d, cercanos: [] };
       }
     }
@@ -861,6 +1047,9 @@ function renderizarPueblosEnMenu(menu, provincia, pueblos, contexto) {
 }
 
 function cerrarFlotantes(exceptMenuId) {
+  // Si el usuario acaba de soltar una ruleta (aunque sea fuera de ella), NO cerrar nada
+  if (window.__ftthWheelJustInteracted) return;
+
   document.querySelectorAll(".custom-dd-menu").forEach(m => {
     if (m.id !== exceptMenuId) m.style.display = "none";
   });
@@ -913,10 +1102,8 @@ function iniciarEventosZoomUniversal() {
 
   const dist2 = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
-  // Clicar/soltar sobre la foto NUNCA cierra el zoom
   img.addEventListener("click", e => e.stopPropagation());
 
-  // Clicar fuera de la foto (fondo negro) cierra SOLO si no acabas de arrastrar
   vp.addEventListener("click", e => {
     if (z.justDragged) {
       z.justDragged = false;
@@ -925,7 +1112,6 @@ function iniciarEventosZoomUniversal() {
     if (e.target === vp) cerrarZoom();
   });
 
-  // Rueda del ratón en PC (zoom fluido)
   vp.addEventListener("wheel", e => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.18 : 0.85;
@@ -933,14 +1119,12 @@ function iniciarEventosZoomUniversal() {
     aplicarTransformZoom();
   }, { passive: false });
 
-  // Doble clic en PC
   img.addEventListener("dblclick", e => {
     e.stopPropagation();
     if (z.scale > 1.2) resetZoomView();
     else { z.scale = 2.5; aplicarTransformZoom(); }
   });
 
-  // Arrastre con ratón en PC cuando hay zoom
   img.addEventListener("mousedown", e => {
     if (z.scale <= 1) return;
     e.preventDefault();
@@ -970,12 +1154,11 @@ function iniciarEventosZoomUniversal() {
     img.classList.remove("dragging");
     if (z.movedDuringDrag) {
       z.justDragged = true;
-      setTimeout(() => { z.justDragged = false; }, 140);
+      setTimeout(() => { z.justDragged = false; }, 160);
     }
     z.movedDuringDrag = false;
   });
 
-  // Táctil móvil: pellizco (2 dedos), pan (1 dedo en >1x), swipe (1 dedo en 1x) y doble toque
   vp.addEventListener("touchstart", e => {
     if (e.touches.length === 2) {
       e.preventDefault();
@@ -1088,12 +1271,27 @@ document.addEventListener("keydown", e => {
   }
 });
 
-// ==================== BOTÓN ATRÁS NATIVO ANDROID (SIN BUCLES) ====================
-window.handleAndroidBack = function () {
+// ==================== NAVEGACIÓN ATRÁS REAL (APK ANDROID + NAVEGADOR PC) ====================
+function registrarPasoHistorialNavegador() {
+  try {
+    if (window.history && typeof window.history.pushState === "function") {
+      window.history.pushState({ ftthStep: Date.now() }, "");
+    }
+  } catch (_) {}
+}
+
+window.addEventListener("popstate", () => {
+  window.handleAndroidBack(true);
+});
+
+window.handleAndroidBack = function (desdePopstate) {
+  // 1) Visor zoom
   if (document.getElementById("zoomModal")?.style.display === "flex") {
     cerrarZoom();
     return "HANDLED";
   }
+
+  // 2) Modales abiertos
   const modales = [
     "pinAdminModal", "ajustesModal", "confirmarSubidaModal",
     "confirmarRestaurarModal", "avisoCambioCompletarModal", "historialModal",
@@ -1106,15 +1304,29 @@ window.handleAndroidBack = function () {
       return "HANDLED";
     }
   }
+
+  // 3) Popup del mapa
   const mp = document.getElementById("mapaPopupElemento");
   if (mp && mp.style.display === "block") {
     cerrarPopupMapa();
     return "HANDLED";
   }
-  if (FTTH_STATE.tabActual !== "rafaga" && typeof window.cambiarTab === "function") {
-    window.cambiarTab("rafaga");
+
+  // 4) Ruleta abierta en Captura
+  if (typeof window.hayRuletaAbierta === "function" && window.hayRuletaAbierta()) {
+    window.__ftthWheelJustInteracted = false;
+    window.onCerrarRuletasCabecera();
     return "HANDLED";
   }
+
+  // 5) Pila real de vistas/sub-niveles/pestañas en app.js
+  if (typeof window.retrocederPasoApp === "function") {
+    const consumido = window.retrocederPasoApp();
+    if (consumido) return "HANDLED";
+  }
+
+  // En navegador PC, si no queda historial propio, evitar salir por accidente la primera vez
+  if (desdePopstate) return "EXIT";
   return "EXIT";
 };
 
