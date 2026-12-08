@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.3 — APP.JS
+// FTTH STUDIO PRO v4.4 — APP.JS
 // OCR secuencial (ML Kit + Gemini 3.5 Flash Lite x4), ruleta 3D con flush,
-// Listado con buscador por relevancia, Releer con separación GPS/EXIF y Atrás real
+// botón ✕ por caja con confirmación, Listado con ranking y Atrás real
 // ============================================================================
 
 const APP_DATA = {
@@ -13,6 +13,7 @@ const APP_DATA = {
   addFotoCtx: null,
   modoCompletar: null,
   cardPendienteDesbloqueoId: null,
+  cardPendienteCerrarId: null,
   ruletaAbiertaCardId: null,
   blobUrls: new Map(),
   driveThumbUrls: new Map(),
@@ -533,6 +534,66 @@ function elegirOpcionPotencia(opcion) {
   }
 }
 
+// ==================== CERRAR CAJA INDIVIDUAL CON CONFIRMACIÓN ====================
+function pedirConfirmacionCerrarCaja(cardId) {
+  cerrarFlotantes();
+  const card = APP_DATA.cards.find(c => c.id === cardId);
+  if (!card) return;
+
+  APP_DATA.cardPendienteCerrarId = cardId;
+  const titulo = formatearTituloElemento(card.tipo, card.codigo);
+  const nFotos = card.fotos.filter(f => !f.cargando).length;
+
+  const titEl = document.getElementById("tituloConfirmarCerrarCaja");
+  const txtEl = document.getElementById("textoConfirmarCerrarCaja");
+  if (titEl) titEl.textContent = `¿Cerrar ${titulo}?`;
+  if (txtEl) {
+    txtEl.textContent = nFotos > 0
+      ? `Se quitará esta caja de Captura con sus ${nFotos} foto(s) pendiente(s) (se guarda copia en Copias). Tus fotos de Drive no se tocan.`
+      : `Se quitará esta caja de Captura. Tus fotos de Drive no se tocan.`;
+  }
+
+  const modal = document.getElementById("confirmarCerrarCajaModal");
+  if (modal) modal.style.display = "flex";
+}
+
+async function ejecutarCerrarCajaConfirmada() {
+  const modal = document.getElementById("confirmarCerrarCajaModal");
+  if (modal) modal.style.display = "none";
+
+  const cid = APP_DATA.cardPendienteCerrarId;
+  APP_DATA.cardPendienteCerrarId = null;
+  if (!cid) return;
+
+  const card = APP_DATA.cards.find(c => c.id === cid);
+  if (!card) return;
+
+  if (card.fotos.some(f => !f.cargando)) {
+    await guardarSnapshotHistorial();
+  }
+
+  if (APP_DATA.ruletaAbiertaCardId === cid) {
+    APP_DATA.ruletaAbiertaCardId = null;
+  }
+
+  if (APP_DATA.modoCompletar && APP_DATA.modoCompletar.cardId === cid) {
+    APP_DATA.modoCompletar = null;
+    const bComp = document.getElementById("bannerCompletandoCaja");
+    const tComp = document.getElementById("tiraFotosDriveCompletar");
+    if (bComp) bComp.style.display = "none";
+    if (tComp) tComp.style.display = "none";
+  }
+
+  APP_DATA.cards = APP_DATA.cards.filter(c => c.id !== cid);
+  if (APP_DATA.activeCardId === cid) {
+    APP_DATA.activeCardId = APP_DATA.cards[0]?.id || null;
+  }
+
+  await guardarSesionYRender();
+  programarPrecheckDuplicadosDrive(400);
+  mostrarToast("Caja cerrada (guardada en Copias)");
+}
+
 // ==================== CREACIÓN DE TARJETAS, ANTI-DUPLICADOS E INSERCIÓN INSTANTÁNEA ====================
 function crearTarjetaNueva(opts = {}) {
   const tipo = opts.tipo || "CTO";
@@ -1024,7 +1085,6 @@ async function procesarColaOcr() {
     const totalLotes = Math.ceil(paraGemini.length / BATCH_SIZE);
 
     for (let b = 0; b < paraGemini.length; b += BATCH_SIZE) {
-      // Pausa de ~1.1 s entre lotes consecutivos para respetar 15 RPM
       if (b > 0) {
         if (hint) hint.textContent = `⏳ Preparando siguiente lote...`;
         await new Promise(r => setTimeout(r, 1100));
@@ -1096,7 +1156,6 @@ async function procesarColaOcr() {
           ? "Límite temporal API (15 RPM). Espera unos segundos y pulsa Releer."
           : errMsg;
 
-        // Si es 429, cortar de inmediato el resto de lotes sin bloquear ni quemar cuota
         const afectados = es429 ? paraGemini.slice(b) : lote;
         afectados.forEach(item => {
           const f = item.foto;
@@ -1208,7 +1267,6 @@ function consolidarTarjetasTrasOcr() {
       const todasError = card.fotos.length > 0 && card.fotos.every(f => f.ocrEstado === "error");
 
       if (todasError) {
-        // Si falló la red o 429 en todas, restaurar el código previo para no dejar la caja vacía
         if (!card.codigo && card._codigoPrevioReleer) {
           const prevInfo = normalizarCodigoStrict(card._codigoPrevioReleer);
           if (prevInfo) {
@@ -1237,7 +1295,6 @@ function consolidarTarjetasTrasOcr() {
         const subCards = [];
 
         const puntuarEncajeSubCard = (sc, f) => {
-          // 1) Nunca mezclar dos códigos OCR distintos
           const codsSub = sc.fotos.map(x => x.ocrCodigo).filter(Boolean);
           if (f.ocrCodigo && codsSub.length > 0 && !codsSub.includes(f.ocrCodigo)) {
             return -1;
@@ -1261,11 +1318,9 @@ function consolidarTarjetasTrasOcr() {
             }
           }
 
-          // 2) Separar si supera 25 m o 4 min respecto a todas las fotos con GPS/hora de la sub-caja
           if (hayCompGps && minDist > 25) return -1;
           if (hayCompTime && minTime > 4 * 60000) return -1;
 
-          // 3) Puntuar afinidad (mismo código > distancia GPS > cercanía temporal)
           let score = 100;
           if (f.ocrCodigo && codsSub.includes(f.ocrCodigo)) score += 1000;
           if (hayCompGps) score += Math.max(0, 50 - minDist);
@@ -1795,6 +1850,7 @@ function renderTarjetas() {
         <div class="flex items-center gap-1.5 relative">
           <button type="button" class="btn-ia-mini" onclick="event.stopPropagation(); leerTarjetaConIA('${card.id}')" title="Releer con Gemini y separar si hay cajas mezcladas">🔄 Releer</button>
           <button type="button" class="${clasePueblo}" onclick="abrirMenuPueblo(event, '${menuPuebloId}', 'CARD:${card.id}')">${escapeHtml(estadoPueblo)} ▾</button>
+          <button type="button" class="btn-close-card" onclick="event.stopPropagation(); pedirConfirmacionCerrarCaja('${card.id}')" title="Cerrar esta caja">✕</button>
           <div id="${menuPuebloId}" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
         </div>
       </div>
@@ -2905,7 +2961,6 @@ async function limpiarBlobsNoUsados() {
   APP_DATA.colaOffline.forEach(x => { if (x.blobId) activos.add(x.blobId); });
   APP_DATA.historial.forEach(s => (s.cards || []).forEach(c => (c.fotos || []).forEach(f => { if (f.blobId) activos.add(f.blobId); })));
 
-  // Liberar memoria de ObjectURLs que ya no están en uso
   APP_DATA.blobUrls.forEach((url, blobId) => {
     if (!activos.has(blobId)) {
       try { URL.revokeObjectURL(url); } catch (_) {}
@@ -3151,7 +3206,7 @@ function abrirZoomFotosDriveLista(codigoVisible, idx, origen) {
   if (lista.length) abrirZoomLista(lista, Math.min(idx, lista.length - 1));
 }
 
-// ==================== PESTAÑA 3: LISTADO v4.3 (BUSCADOR CON RANKING + NODO VERIFICADO) ====================
+// ==================== PESTAÑA 3: LISTADO v4.4 (BUSCADOR CON RANKING + NODO VERIFICADO) ====================
 let _fotosListadoExpandidoActuales = [];
 
 function actualizarEtiquetaPuebloListado() {
@@ -3282,7 +3337,7 @@ function parsearIntencionBusqueda(queryRaw) {
     exactRd: null,
     exactRa: null,
     exactNodo: null,
-    strictTipo: null, // "CTO" | "NODO" | "EMPALME_RD" | "EMPALME_RA" | "EMPALME" | null
+    strictTipo: null,
     nodeTarget: null,
     prefTarget: null,
     singleNum: null,
@@ -3368,7 +3423,7 @@ function parsearIntencionBusqueda(queryRaw) {
     }
   }
 
-  // E) Nodo: "nodo 5", "n5", "n 05", "n-05"
+  // E) Nodo: "nodo 5", "nodo29", "n5", "n 05", "n-05"
   m = qSpace.match(/^(?:nodo|nodos|n)\s*(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]);
@@ -3430,7 +3485,7 @@ function puntuarBusquedaListado(fila, intent) {
   const codNorm = normTexto(fila.codigo);
   const visNorm = normTexto(fila.codigoVisible);
 
-  // ===== NIVEL 1: COINCIDENCIA EXACTA DE CÓDIGO (1000..1150) =====
+  // NIVEL 1: COINCIDENCIA EXACTA DE CÓDIGO (1000..1150)
   if (intent.qNorm === codNorm || intent.qNorm === visNorm) return 1150;
   if (intent.exactCto && fila.tipo === "CTO" && codUpper === intent.exactCto) return 1120;
   if (intent.exactNodo && fila.tipo === "NODO" && codUpper === intent.exactNodo) return 1120;
@@ -3439,12 +3494,11 @@ function puntuarBusquedaListado(fila, intent) {
     return intent.strictTipo === "EMPALME_RD" ? 1120 : 1040;
   }
 
-  // Si buscó un código exacto explícito de tipo concreto, no contaminar con otros tipos
   if (intent.strictTipo && fila.tipo !== intent.strictTipo) {
     return 0;
   }
 
-  // ===== NIVEL 2: EMPIEZA POR EL NODO O PREFIJO BUSCADO (500..750) =====
+  // NIVEL 2: EMPIEZA POR EL NODO O PREFIJO BUSCADO (500..750)
   if (intent.exactNodo && intent.nodeTarget !== null && fila.tipo !== "EMPALME_RA" && fila.numNodo === intent.nodeTarget) {
     return fila.tipo === "CTO" ? 640 : 610;
   }
@@ -3466,12 +3520,11 @@ function puntuarBusquedaListado(fila, intent) {
     }
   }
 
-  // Si buscó código completo exacto (ej. "13 01" o "1301"), aceptar solo prefijos exactos del código (ej. "13-01" vs "13-101" no)
   if (intent.exactCto || intent.exactRd || intent.exactRa) {
     return 0;
   }
 
-  // ===== NIVEL 3: COINCIDENCIAS PARCIALES SEGURAS (100..350, SIN CRUCES ENTRE BLOQUES) =====
+  // NIVEL 3: COINCIDENCIAS PARCIALES SEGURAS (100..350)
   if (intent.singleNum !== null) {
     const cStr = String(fila.numCaja);
     const cPad = fila.numCaja < 100 ? String(fila.numCaja).padStart(2, "0") : cStr;
@@ -3673,7 +3726,6 @@ function renderListadoExcel() {
     resumenEl.innerHTML = `Total: <b class="text-white">${totalGlobal}</b> · <span class="text-emerald-400 font-bold">🟢 ${verdesGlobal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendGlobal}</span>`;
   }
 
-  // MODO BUSCADOR ACTIVO (ordenado estrictamente por relevancia: 1º exacto, 2º nodo/prefijo, 3º parcial)
   if (APP_DATA.listado.busqueda) {
     if (filtrosBar) filtrosBar.style.display = "none";
     if (headEl) headEl.style.display = "grid";
@@ -3702,7 +3754,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // MODO "MÁS CERCANAS": salto directo por distancia + filtro rápido
   if (APP_DATA.listado.orden === "CERCA") {
     if (filtrosBar) {
       filtrosBar.style.display = "flex";
@@ -3737,7 +3788,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // MODO "POR NODO": 2 bloques principales -> Empalmes R.A. y Nodos
   if (filtrosBar) filtrosBar.style.display = "none";
 
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
@@ -3753,7 +3803,6 @@ function renderListadoExcel() {
   });
   const listaNodos = Array.from(mapaNodos.values()).sort((a, b) => (a.numNodo - b.numNodo) || a.nombre.localeCompare(b.nombre));
 
-  // NIVEL 1 (ROOT): Empalmes R.A. y Nodos
   if (APP_DATA.listado.nivel === "ROOT") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
@@ -3792,7 +3841,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 2A (RA): Todos los Empalmes R.A. del pueblo
   if (APP_DATA.listado.nivel === "RA") {
     const filas = empalmesRA
       .filter(f => pasaFiltroEstado(f))
@@ -3820,7 +3868,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 2B (NODOS): Lista de nodos del pueblo
   if (APP_DATA.listado.nivel === "NODOS") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
@@ -3869,7 +3916,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 3 (DENTRO DE UN NODO):
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
@@ -3901,7 +3947,6 @@ function renderListadoExcel() {
   `;
   cont.appendChild(bar);
 
-  // Fila propia del Nodo arriba (N-XX)
   if (filaPropioNodo && pasaFiltroEstado(filaPropioNodo)) {
     cont.appendChild(crearElementoFilaListado(filaPropioNodo, false));
   }
@@ -3918,7 +3963,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // Si tiene Empalmes R.D.: dos botones deseleccionados (CTO's izq, Empalmes der) sin desplegar nada hasta pulsar
   const subTabs = document.createElement("div");
   subTabs.className = "nodo-subtabs";
   subTabs.innerHTML = `
