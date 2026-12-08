@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.3 — MAPA-DXF.JS
+// FTTH STUDIO PRO v4.4 — MAPA-DXF.JS
 // Mapa (CTO círculo "CTO XX-XX", Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
-// y Compilador .DXF streaming 4 MB (soporta 1+ GB, ANSI/UTF-8 y CTO 99-999)
+// y Compilador .DXF streaming 4 MB (1+ GB, ANSI/UTF-8, NODO29 y CTO 99-999)
 // ============================================================================
 
 let _leafletMap = null;
@@ -404,7 +404,7 @@ function parsearCodigoFlexibleMapa(texto) {
       return `${m[1]}-${n2 < 100 ? pad2(n2) : String(n2)}`;
     }
   }
-  // "nodo 5" / "n 5" / "n05" -> "N-05"
+  // "nodo 5" / "n 5" / "n05" / "n5" -> "N-05"
   m = clean.match(/^(?:NODO|N)\s*(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]);
@@ -558,23 +558,20 @@ function esCapaCartograficaIgnorada(layerName) {
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
+// Parser tolerante y seguro para .DXF:
+// Acepta NODO29, NODO 29, NODO-5, N-5, N05, CTO 3 2, CTO17-37, 20-2, 3-02, E24-2, E-VPLA-2, EMPALME VPLA 2...
+// Sigue rechazando notas de fibra (# 1-4, 1-8), fechas (06-10-26) y carreteras (N-332).
 function normalizarCodigoDxfTolerante(raw) {
   if (!raw) return null;
-  const padded = " " + String(raw).trim().toUpperCase() + " ";
+  const limpio = String(raw)
+    .toUpperCase()
+    .replace(/#\s*\d{1,2}\s*-\s*\d{1,2}/g, " ");
+  const padded = " " + limpio.trim() + " ";
   const pad2 = n => String(n).padStart(2, "0");
   const prefijos = obtenerPrefijosDxfSeguro();
 
-  // 1) Empalme RD: E-24-02, E-24-2 (01..99)
-  let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
-  if (m) {
-    const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
-      return { tipo: "EMPALME_RD", codigo: `E-${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
-    }
-  }
-
-  // 2) Empalme RA: E-AGUI-01, E-AGUI-1 (01..99)
-  m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
+  // 1) Empalme RA: E-AGUI-01, E-AGUI-1, EAGUI01, E AGUI 1, EMPALME AGUI 2
+  let m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?A\.?)?[\s-]+|E[\s-]*)([A-Z]{3,4})[\s-]*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && prefijos.includes(m[1])) {
     const n2 = Number(m[2]);
     if (n2 >= 1 && n2 <= 99) {
@@ -582,20 +579,39 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 3) Nodo: NODO 01..99, N-05, N-5 (descarta carreteras como N-332)
-  m = padded.match(/(?:^|[^A-Z0-9-])(?:NODO|N)[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
+  // 2) Empalme RD: E-24-02, E-24-2, E24-02, E 24 2, EMPALME 24-2, EMPALME RD 24 2
+  m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?D\.?)?[\s-]+|E[\s-]*)(\d{1,2})(?:\s*-\s*|\s+)(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
-    const n1 = Number(m[1]);
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
+      return { tipo: "EMPALME_RD", codigo: `E-${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  // 3) Nodo: NODO29, NODO 29, NODO-5, N-05, N-5, N 5, N05, N29 (descarta N-332)
+  m = padded.match(/(?:^|[^A-Z0-9-#])(?:NODO[\s-]*(\d{1,2})|N(?:\s*-\s*|\s+)(\d{1,2})|N(\d{2}))(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1] || m[2] || m[3]);
     if (n1 >= 1 && n1 <= 99) {
       return { tipo: "NODO", codigo: `N-${pad2(n1)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: 1, prefijo: "" };
     }
   }
 
-  // 4) CTO: 20-02, 20-2, CTO 20-87, CTO 20-145 (01..99 en 2 dígitos, 100..999 en 3 dígitos)
-  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO[\s-]*)?(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
+  // 4) CTO con palabra explícita: CTO 20-87, CTO20-87, CTO 3 2, CTO 20-145
+  m = padded.match(/(?:^|[^A-Z0-9-#])CTO[\s-]*(\d{1,2})(?:\s*-\s*|\s+)(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
+      const cStr = n2 < 100 ? pad2(n2) : String(n2);
+      return { tipo: "CTO", codigo: `${pad2(n1)}-${cStr}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  // 5) CTO sin prefijo: 20-02, 20-2, 3-02, 20-145 (exige al menos un bloque de 2+ dígitos para no leer fibras 1-4 / 1-8)
+  m = padded.match(/(?:^|[^A-Z0-9-#])(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999 && (m[1].length >= 2 || m[2].length >= 2)) {
       const cStr = n2 < 100 ? pad2(n2) : String(n2);
       return { tipo: "CTO", codigo: `${pad2(n1)}-${cStr}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
@@ -641,11 +657,9 @@ async function detectarEncodingDxf(file) {
       } catch (_) {
         return "windows-1252";
       }
-      // Si la cabecera declara explícitamente ANSI_1252 en planos antiguos (AutoCAD <2007), usar windows-1252
       if (/AC101[2458]/i.test(ascii)) return "windows-1252";
     }
 
-    // Prueba directa UTF-8 estricta en los primeros 64 KB
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(sampleBuf);
       return "utf-8";
