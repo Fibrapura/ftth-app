@@ -1,20 +1,22 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.2 — RULETA.JS
-// Componente aislado de ruleta cilíndrica 3D fluida (PC rueda ±1 + arrastre
-// con setPointerCapture + móvil táctil + toque central para teclado directo)
+// FTTH STUDIO PRO v4.3 — RULETA.JS
+// Ruleta cilíndrica 3D fluida: PC rueda ±1, arrastre con setPointerCapture
+// (no cierra al soltar fuera), toque central para teclado directo,
+// CTO 01-99 / 100-999 y flush seguro al cerrar exteriormente
 // ============================================================================
 
 window.__ftthWheelJustInteracted = false;
 
 (function () {
   const ITEM_H = 38; // Altura de cada fila (viewport = 3 * 38 = 114px)
+  let _pendingFlushFn = null;
 
-  function marcarInteraccionRuleta() {
+  function marcarInteraccionRuleta(ms = 240) {
     window.__ftthWheelJustInteracted = true;
     clearTimeout(window.__ftthWheelTimer);
     window.__ftthWheelTimer = setTimeout(() => {
       window.__ftthWheelJustInteracted = false;
-    }, 260);
+    }, ms);
   }
 
   function obtenerPrefijosSeguro() {
@@ -45,7 +47,7 @@ window.__ftthWheelJustInteracted = false;
         return { v: String(n), l: String(n).padStart(2, "0") };
       });
     }
-    // col3: 01..99 con 2 dígitos; CTO añade 100..999 con 3 dígitos automáticamente
+    // col3: 01..99 en 2 dígitos; CTO añade 100..999 en 3 dígitos
     const max = tipo === "CTO" ? 999 : 99;
     return Array.from({ length: max }, (_, i) => {
       const n = i + 1;
@@ -109,10 +111,10 @@ window.__ftthWheelJustInteracted = false;
     inp.className = "wheel-inline-input";
 
     let cerrado = false;
-    const cerrar = guardar => {
+    const cerrar = (guardar, bloquearCierreExterior) => {
       if (cerrado) return;
       cerrado = true;
-      marcarInteraccionRuleta();
+      if (bloquearCierreExterior) marcarInteraccionRuleta(180);
       const n = parseInt(inp.value, 10);
       inp.remove();
       if (guardar && !isNaN(n)) {
@@ -124,14 +126,23 @@ window.__ftthWheelJustInteracted = false;
     inp.addEventListener("click", e => e.stopPropagation());
     inp.addEventListener("keydown", e => {
       e.stopPropagation();
-      if (e.key === "Enter") { e.preventDefault(); cerrar(true); }
-      else if (e.key === "Escape") { e.preventDefault(); cerrar(false); }
+      if (e.key === "Enter") { e.preventDefault(); cerrar(true, true); }
+      else if (e.key === "Escape") { e.preventDefault(); cerrar(false, true); }
     });
-    inp.addEventListener("blur", () => cerrar(true));
+    // Si pierde foco por pulsar fuera de la ruleta, guarda el valor sin impedir el cierre exterior
+    inp.addEventListener("blur", () => cerrar(true, false));
 
     vpEl.appendChild(inp);
     inp.focus();
     inp.select();
+  }
+
+  function flush() {
+    if (typeof _pendingFlushFn === "function") {
+      const fn = _pendingFlushFn;
+      _pendingFlushFn = null;
+      fn();
+    }
   }
 
   function mount(cfg) {
@@ -141,10 +152,10 @@ window.__ftthWheelJustInteracted = false;
     if (!drawer) return;
 
     const cols = {};
+    let tipoWheelTimer = null;
 
     function actualizarEstilosVecinos(col, idxActivo) {
       const nodes = col.nodes;
-      // Limpiar rango anterior ampliado
       const prev = col.lastStyledIdx;
       if (prev !== null) {
         for (let i = Math.max(0, prev - 3); i <= Math.min(nodes.length - 1, prev + 3); i++) {
@@ -203,7 +214,7 @@ window.__ftthWheelJustInteracted = false;
       cols[colKey] = col;
 
       const setTranslate = (yPx, animado) => {
-        track.style.transition = animado ? "transform 190ms cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+        track.style.transition = animado ? "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)" : "none";
         track.style.transform = `translate3d(0, ${yPx}px, 0)`;
       };
 
@@ -237,23 +248,33 @@ window.__ftthWheelJustInteracted = false;
         });
       });
 
-      // 2) Rueda del ratón en PC: ±1 exacto con giro animado visible, sin mover la página
-      let wheelCommitTimer = null;
+      // 2) Rueda del ratón en PC: ±1 exacto con giro animado y sin mover la página
       shell.addEventListener("wheel", e => {
         e.preventDefault();
         e.stopPropagation();
-        marcarInteraccionRuleta();
+        marcarInteraccionRuleta(180);
         const dir = e.deltaY > 0 ? 1 : -1;
-        // Gira visualmente de inmediato
+
+        if (colKey !== "tipo") {
+          // Commit inmediato en col2/col3 (no reconstruye el DOM de la ruleta)
+          col.irAIndice(col.idx + dir, true, true);
+          return;
+        }
+
+        // En Tipo, pequeño debounce con flush registrado para permitir girar varios pasos seguidos
         col.irAIndice(col.idx + dir, true, false);
-        clearTimeout(wheelCommitTimer);
-        wheelCommitTimer = setTimeout(() => {
-          const val = col.items[col.idx].v;
-          aplicarYNotificar(colKey, val);
-        }, 120);
+        clearTimeout(tipoWheelTimer);
+        const ejecutarTipo = () => {
+          clearTimeout(tipoWheelTimer);
+          tipoWheelTimer = null;
+          if (_pendingFlushFn === ejecutarTipo) _pendingFlushFn = null;
+          aplicarYNotificar("tipo", col.items[col.idx].v);
+        };
+        _pendingFlushFn = ejecutarTipo;
+        tipoWheelTimer = setTimeout(ejecutarTipo, 110);
       }, { passive: false });
 
-      // 3) Arrastre universal (ratón y dedo) con setPointerCapture: NUNCA cierra al soltar fuera y confirma solo al soltar
+      // 3) Arrastre universal (ratón y dedo) con setPointerCapture: no cierra al soltar fuera
       let dragging = false;
       let pointerId = null;
       let startY = 0;
@@ -290,7 +311,6 @@ window.__ftthWheelJustInteracted = false;
         currentTrackY = Math.max(minY, Math.min(maxY, startTrackY + dy));
         track.style.transform = `translate3d(0, ${currentTrackY}px, 0)`;
 
-        // Actualiza estilo visual mientras arrastras, SIN confirmar aún hasta soltar
         const liveIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - currentTrackY / ITEM_H)));
         if (liveIdx !== col.lastStyledIdx) {
           actualizarEstilosVecinos(col, liveIdx);
@@ -309,7 +329,6 @@ window.__ftthWheelJustInteracted = false;
           const finalIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - currentTrackY / ITEM_H)));
           col.irAIndice(finalIdx, true, true);
         } else {
-          // Fue un toque/clic limpio (sin arrastre)
           const rect = vp.getBoundingClientRect();
           const relY = e.clientY - rect.top;
           if (relY < ITEM_H) {
@@ -317,7 +336,6 @@ window.__ftthWheelJustInteracted = false;
           } else if (relY > ITEM_H * 2) {
             col.irAIndice(col.idx + 1, true, true);
           } else {
-            // Toque en el número central -> teclado numérico directo (sin icono ⌨️)
             const esNumerica = colKey === "col3" || (colKey === "col2" && state.tipo !== "EMPALME_RA");
             if (esNumerica) {
               const maxNum = colKey === "col3" && state.tipo === "CTO" ? 999 : 99;
@@ -340,7 +358,6 @@ window.__ftthWheelJustInteracted = false;
         state.tipo = val;
         if (val !== "CTO" && state.numCaja > 99) state.numCaja = 99;
         if (cambioTipo) {
-          // Reconstruye SOLO col2 y col3 en caliente sin destruir el tambor Tipo
           pintarColumna("col2", obtenerItemsColumna("col2", state.tipo), state.tipo === "EMPALME_RA" ? state.prefijoRA : state.numNodo);
           pintarColumna("col3", obtenerItemsColumna("col3", state.tipo), state.numCaja);
         }
@@ -361,5 +378,5 @@ window.__ftthWheelJustInteracted = false;
     pintarColumna("col3", obtenerItemsColumna("col3", state.tipo), state.numCaja);
   }
 
-  window.FTTH_WHEEL = { buildHtml, mount };
+  window.FTTH_WHEEL = { buildHtml, mount, flush };
 })();
