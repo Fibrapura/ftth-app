@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.1 — MAPA-DXF.JS
-// Mapa (CTO círculo, Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
-// y Compilador .DXF streaming seguro sin desfase CRLF (hasta 99-999)
+// FTTH STUDIO PRO v4.2 — MAPA-DXF.JS
+// Mapa (CTO círculo "CTO XX-XX", Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
+// y Compilador .DXF streaming 4 MB (soporta 1+ GB y CTOs hasta 99-999)
 // ============================================================================
 
 let _leafletMap = null;
@@ -14,6 +14,16 @@ let _userAccuracyCircle = null;
 let _mapaCentradoInicial = false;
 let _mapaMoveDebounce = null;
 const _pueblosDriveCargandoSet = new Set();
+
+function obtenerPrefijosDxfSeguro() {
+  if (Array.isArray(window.PREFIJOS_OFICIALES) && window.PREFIJOS_OFICIALES.length) {
+    return window.PREFIJOS_OFICIALES;
+  }
+  return [
+    "ANTS", "CAMH", "SISI", "VERA", "TURR", "GARR", "SJT", "VPLA", "GALL", "MOJC",
+    "AGUI", "RNDA", "ALFC", "BEAS", "CNLS", "FLOR", "GJS", "HSAN", "SANJ", "ZAID"
+  ];
+}
 
 // ==================== CARGA Y SINCRONIZACIÓN DICCIONARIO GPS ====================
 async function cargarDiccionarioGpsDesdeServidor(forzarRemoto = true) {
@@ -120,14 +130,14 @@ function alternarCapaMapa() {
 function centrarMapaEnMiUbicacion() {
   if (!_leafletMap) return;
   const irA = (lat, lng, acc) => {
-    FTTH_STATE.gpsLive = { lat, lng, acc: Math.round(acc || 0), ts: Date.now(), ok: true };
+    FTTH_STATE.gpsLive = { lat, lng, acc: Math.round(acc || 0), ts: Date.now(), ok: true, highAcc: (acc || 999) <= 40 };
     _mapaCentradoInicial = true;
     actualizarMarcadorUsuarioMapa(FTTH_STATE.gpsLive);
-    _leafletMap.setView([lat, lng], 19, { animate: true });
+    _leafletMap.setView([lat, lng], acc > 300 ? 16 : 19, { animate: true });
     setTimeout(refrescarMarcadoresMapa, 250);
   };
 
-  if (FTTH_STATE.gpsLive.ok && (Date.now() - FTTH_STATE.gpsLive.ts) < 20000) {
+  if (FTTH_STATE.gpsLive.ok && (Date.now() - FTTH_STATE.gpsLive.ts) < 25000) {
     irA(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, FTTH_STATE.gpsLive.acc);
     return;
   }
@@ -136,11 +146,19 @@ function centrarMapaEnMiUbicacion() {
     mostrarToast("GPS no disponible en este dispositivo");
     return;
   }
+
   mostrarToast("Buscando tu ubicación...");
   navigator.geolocation.getCurrentPosition(
     pos => irA(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy),
-    () => mostrarToast("No se pudo obtener el GPS. Comprueba que la ubicación esté activada.", 3500),
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    () => {
+      // Fallback rápido por Wi-Fi/red para PC e interiores
+      navigator.geolocation.getCurrentPosition(
+        pos2 => irA(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy),
+        () => mostrarToast("No se pudo obtener tu ubicación. Revisa el permiso GPS del navegador.", 3500),
+        { enableHighAccuracy: false, timeout: 9000, maximumAge: 60000 }
+      );
+    },
+    { enableHighAccuracy: true, timeout: 7000, maximumAge: 10000 }
   );
 }
 
@@ -264,10 +282,10 @@ function refrescarMarcadoresMapa() {
     const colorFill = esCompleto ? "#10b981" : "#f59e0b";
     const colorStroke = esCompleto ? "#6ee7b7" : "#fde68a";
     const labelClass = esCompleto ? "ftth-map-label ok" : "ftth-map-label pend";
+    const labelVisible = formatearCodigoVisible(item.tipo, item.codigo);
 
     let marker;
     if (item.tipo === "CTO") {
-      // CTO: círculo
       marker = L.circleMarker([item.lat, item.lng], {
         radius: zoom >= 17 ? 9 : 7,
         color: colorStroke,
@@ -276,7 +294,6 @@ function refrescarMarcadoresMapa() {
         fillOpacity: 0.92
       });
     } else {
-      // Nodo, Empalme R.D. y Empalme R.A.: cuadrado con los mismos colores
       const sz = zoom >= 17 ? 16 : 13;
       const sqIcon = L.divIcon({
         className: "ftth-sq-wrap",
@@ -287,7 +304,7 @@ function refrescarMarcadoresMapa() {
       marker = L.marker([item.lat, item.lng], { icon: sqIcon });
     }
 
-    marker.bindTooltip(item.codigo, {
+    marker.bindTooltip(labelVisible, {
       permanent: mostrarEtiquetaFija,
       direction: "top",
       offset: [0, -9],
@@ -309,7 +326,6 @@ function abrirPopupMapaElemento(item) {
   const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
   const esCompleto = Boolean(est && est.completo);
   const tieneAlgunaFoto = Boolean(est && est.archivos && est.archivos.length > 0);
-  const tipoTxt = etiquetaTipoElemento(item.tipo);
 
   let estadoTxt = "";
   if (esCompleto) {
@@ -323,11 +339,11 @@ function abrirPopupMapaElemento(item) {
 
   let distTxt = "";
   if (FTTH_STATE.gpsLive.ok) {
-    const d = Math.round(distanciaMetros(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, item.lat, item.lng));
-    distTxt = d >= 1000 ? ` · ${(d / 1000).toFixed(1)} km` : ` · ${d} m`;
+    const d = distanciaMetros(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, item.lat, item.lng);
+    distTxt = ` · ${formatearDistanciaHumana(d)}`;
   }
 
-  document.getElementById("mpTitulo").textContent = `${tipoTxt}   ${item.codigo}`;
+  document.getElementById("mpTitulo").textContent = formatearTituloElemento(item.tipo, item.codigo);
   document.getElementById("mpSubtitulo").textContent = `${item.pueblo}${distTxt} · ${estadoTxt}`;
 
   const btnMaps = document.getElementById("mpBtnMaps");
@@ -361,22 +377,67 @@ function cerrarPopupMapa() {
   if (leg) leg.style.display = "flex";
 }
 
+function parsearCodigoFlexibleMapa(texto) {
+  const directo = normalizarCodigoStrict(texto) || normalizarCodigoDxfTolerante(texto);
+  if (directo) return directo.codigo;
+
+  const clean = normTexto(texto).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
+  const pad2 = n => String(n).padStart(2, "0");
+
+  // "cto 3 2" o "3 2" -> "03-02"
+  let m = clean.match(/^(?:CTO\s+)?(\d{1,2})\s+(\d{1,3})$/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
+      return `${pad2(n1)}-${n2 < 100 ? pad2(n2) : String(n2)}`;
+    }
+  }
+  // "0302" o "03145" -> "03-02" / "03-145"
+  m = clean.match(/^(?:CTO\s*)?(\d{2})(\d{2,3})$/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
+      return `${m[1]}-${n2 < 100 ? pad2(n2) : String(n2)}`;
+    }
+  }
+  // "nodo 5" / "n 5" / "n05" -> "N-05"
+  m = clean.match(/^(?:NODO|N)\s*(\d{1,2})$/);
+  if (m) {
+    const n1 = Number(m[1]);
+    if (n1 >= 1 && n1 <= 99) return `N-${pad2(n1)}`;
+  }
+  // "e 24 2" / "empalme 24 2" -> "E-24-02"
+  m = clean.match(/^(?:EMPALME\s*RD?|E)\s+(\d{1,2})\s+(\d{1,2})$/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return `E-${pad2(n1)}-${pad2(n2)}`;
+  }
+  // "e vpla 1" -> "E-VPLA-01"
+  m = clean.match(/^(?:EMPALME\s*RA?|E)\s+([A-Z]{3,4})\s+(\d{1,2})$/);
+  if (m && obtenerPrefijosDxfSeguro().includes(m[1])) {
+    const n2 = Number(m[2]);
+    if (n2 >= 1 && n2 <= 99) return `E-${m[1]}-${pad2(n2)}`;
+  }
+
+  return null;
+}
+
 async function buscarDireccionEnMapa() {
   const inp = document.getElementById("mapaBuscarInput");
   const q = String(inp ? inp.value : "").trim();
   if (!q || !_leafletMap) return;
 
-  const codNorm = normalizarCodigoStrict(q) || normalizarCodigoDxfTolerante(q);
-  if (codNorm) {
+  const codigoBuscado = parsearCodigoFlexibleMapa(q);
+  if (codigoBuscado) {
     const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
     const center = _leafletMap.getCenter();
     let mejor = null;
     Object.keys(porPueblo).forEach(clave => {
-      const pt = porPueblo[clave]?.[codNorm.codigo];
+      const pt = porPueblo[clave]?.[codigoBuscado];
       if (pt && typeof pt.lat === "number") {
         const d = distanciaMetros(center.lat, center.lng, pt.lat, pt.lng);
-        const puebloReal = resolverPuebloDePuntoDxf(clave, codNorm.codigo, pt);
-        if (!mejor || d < mejor.dist) mejor = { pueblo: puebloReal, codigo: codNorm.codigo, ...pt, dist: d };
+        const puebloReal = resolverPuebloDePuntoDxf(clave, codigoBuscado, pt);
+        if (!mejor || d < mejor.dist) mejor = { pueblo: puebloReal, codigo: codigoBuscado, ...pt, dist: d };
       }
     });
     if (mejor) {
@@ -402,14 +463,14 @@ async function buscarDireccionEnMapa() {
       inp.blur();
       mostrarToast("Ubicación encontrada");
     } else {
-      mostrarToast("No se encontró esa dirección");
+      mostrarToast("No se encontró ese elemento ni dirección");
     }
   } catch (_) {
     mostrarToast("Error buscando dirección");
   }
 }
 
-// ==================== COMPILADOR .DXF STREAMING SEGURO (450+ MB, HUSO 30N -> WGS84) ====================
+// ==================== COMPILADOR .DXF STREAMING SEGURO (1+ GB, HUSO 30N -> WGS84) ====================
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
@@ -493,11 +554,11 @@ function esCapaCartograficaIgnorada(layerName) {
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
-// Normaliza CTOs hasta 99-999 (01..99 con 2 dígitos, 100..999 con 3 dígitos); Nodos y Empalmes hasta 99
 function normalizarCodigoDxfTolerante(raw) {
   if (!raw) return null;
   const padded = " " + String(raw).trim().toUpperCase() + " ";
   const pad2 = n => String(n).padStart(2, "0");
+  const prefijos = obtenerPrefijosDxfSeguro();
 
   // 1) Empalme RD: E-24-02, E-24-2 (01..99)
   let m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+(\d{1,2})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
@@ -510,7 +571,7 @@ function normalizarCodigoDxfTolerante(raw) {
 
   // 2) Empalme RA: E-AGUI-01, E-AGUI-1 (01..99)
   m = padded.match(/(?:^|[^A-Z0-9-])E[\s-]+([A-Z]{3,4})[\s-]+(\d{1,2})(?=$|[^A-Z0-9-])/);
-  if (m && PREFIJOS_OFICIALES.includes(m[1])) {
+  if (m && prefijos.includes(m[1])) {
     const n2 = Number(m[2]);
     if (n2 >= 1 && n2 <= 99) {
       return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${pad2(n2)}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
@@ -563,14 +624,12 @@ function inferirPuebloFijoDeArchivoDxf(fileName) {
   return null;
 }
 
-// Lector streaming de 4 MB inmune a cortes CRLF (\r\n) entre bloques y con diagnóstico si da 0 puntos
 async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   const nombreArchivo = file.name || "plano.dxf";
   const puebloFijo = inferirPuebloFijoDeArchivoDxf(nombreArchivo);
   const descartados = [];
   const descartadosSet = new Set();
 
-  // Comprobar si es un DXF Binario (AutoCAD Binary DXF)
   const headBuf = await file.slice(0, 32).arrayBuffer();
   const headStr = new TextDecoder("latin1").decode(headBuf);
   if (headStr.indexOf("AutoCAD Binary DXF") === 0) {
@@ -700,7 +759,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
     offset = fin;
 
     const combinado = sobrante + txtChunk;
-    // Dividir SOLO por '\n': evita que un corte entre '\r' y '\n' genere líneas fantasma
     const lineas = combinado.split("\n");
     sobrante = esUltimo ? "" : (lineas.pop() || "");
 
@@ -778,7 +836,7 @@ async function compilarArchivosDxfSeleccionados(event) {
       } else if (diagFuera > 0) {
         detalle = ` (leídos ${diagTextos} textos, pero ${diagFuera} fuera de UTM 30N; ej. ${diagMuestra || "coordenadas locales"}).`;
       }
-      estadoEl.textContent = "No se encontró ningún elemento válido (N-XX, XX-XX/XXX, E-XX-XX, E-PREF-XX) en UTM 30N" + detalle;
+      estadoEl.textContent = "No se encontró ningún elemento válido (N-XX, CTO XX-XX/XXX, E-XX-XX, E-PREF-XX) en UTM 30N" + detalle;
       return;
     }
 
