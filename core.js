@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.2 — CORE.JS
-// Red (/exec), GPS doble nivel, EXIF con respaldo binario, CTO 99-999,
-// huella anti-duplicados, Zoom universal y pila de navegación Atrás real
+// FTTH STUDIO PRO v4.3 — CORE.JS
+// Red (/exec), GPS doble nivel con recuperación, EXIF binario 256 KB (GPS+Fecha),
+// CTO 99-999, dHash, cierre exterior en document, Zoom universal y Atrás real
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -164,8 +164,6 @@ function etiquetaTipoElemento(tipo) {
   return "CTO";
 }
 
-// Formato visible estándar en toda la app:
-// CTO -> "CTO 15-63" | Nodo -> "N-15" | Empalme RD -> "E-15-05" | Empalme RA -> "E-VPLA-02"
 function formatearCodigoVisible(tipo, codigo) {
   const cod = String(codigo || "").trim();
   if (!cod) return tipo === "CTO" ? "CTO Sin código" : `${etiquetaTipoElemento(tipo)} Sin código`;
@@ -176,7 +174,6 @@ function formatearCodigoVisible(tipo, codigo) {
   return cod;
 }
 
-// Título con tipo legible para cabeceras y popups (evita "CTO CTO 15-63")
 function formatearTituloElemento(tipo, codigo) {
   const cod = String(codigo || "").trim();
   if (!cod) return `${etiquetaTipoElemento(tipo)} · Sin código`;
@@ -215,7 +212,7 @@ function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
   return `${n}-${cStr}`;
 }
 
-// ==================== CATÁLOGO OFICIAL DE PUEBLOS (SIN "OTROS") ====================
+// ==================== CATÁLOGO OFICIAL DE PUEBLOS (CERRADO, SIN "OTROS") ====================
 function esPuebloOficial(nombre) {
   if (!nombre) return false;
   const clave = normTexto(nombre).replace(/\s+/g, "");
@@ -301,7 +298,7 @@ function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
-// ==================== INDEXEDDB (FTTH_DB_V3) ====================
+// ==================== INDEXEDDB (FTTH_STUDIO_DB_V3) ====================
 const IDB_NAME = "FTTH_STUDIO_DB_V3";
 const IDB_VERSION = 1;
 let _idbPromise = null;
@@ -614,77 +611,136 @@ async function forzarRecargaPWA() {
   window.location.reload(true);
 }
 
-// ==================== EXIF (CON RESPALDO BINARIO PURO) Y COMPRESIÓN + HUELLA VISUAL ====================
+// ==================== EXIF (RESPALDO BINARIO 256 KB GPS + FECHA) Y COMPRESIÓN ====================
+function parsearFechaExifAscii(str) {
+  const m = String(str || "").trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+  return isNaN(d.getTime()) ? null : d.getTime();
+}
+
 async function leerExifJpegFallback(file) {
   try {
-    const buf = await file.slice(0, 131072).arrayBuffer();
+    const buf = await file.slice(0, 262144).arrayBuffer();
     const view = new DataView(buf);
     if (view.byteLength < 12 || view.getUint16(0, false) !== 0xFFD8) return null;
 
     let offset = 2;
     while (offset + 4 < view.byteLength) {
-      const marker = view.getUint16(offset, false);
-      offset += 2;
-      if (marker === 0xFFE1) {
-        const len = view.getUint16(offset, false);
-        if (offset + 8 > view.byteLength) return null;
-        if (view.getUint32(offset + 2, false) === 0x45786966) {
-          const tiffStart = offset + 8;
-          const little = view.getUint16(tiffStart, false) === 0x4949;
-          const firstIfd = view.getUint32(tiffStart + 4, little);
-          const ifd0 = tiffStart + firstIfd;
-          if (ifd0 + 2 > view.byteLength) return null;
-          const entries = view.getUint16(ifd0, little);
-          let gpsIfdOffset = null;
-          for (let i = 0; i < entries; i++) {
-            const ent = ifd0 + 2 + i * 12;
+      if (view.getUint8(offset) !== 0xFF) break;
+      while (offset < view.byteLength && view.getUint8(offset) === 0xFF) offset++;
+      if (offset >= view.byteLength) break;
+      const markerLow = view.getUint8(offset);
+      offset++;
+
+      // SOS (0xDA) o EOI (0xD9): fin de cabeceras
+      if (markerLow === 0xDA || markerLow === 0xD9) break;
+      // Marcadores sin payload (RST0..7, SOI, TEM)
+      if ((markerLow >= 0xD0 && markerLow <= 0xD8) || markerLow === 0x01 || markerLow === 0x00) continue;
+
+      if (offset + 2 > view.byteLength) break;
+      const segLen = view.getUint16(offset, false);
+      if (segLen < 2 || offset + segLen > view.byteLength) break;
+
+      if (markerLow === 0xE1 && segLen >= 16 && view.getUint32(offset + 2, false) === 0x45786966) {
+        const tiffStart = offset + 8;
+        const little = view.getUint16(tiffStart, false) === 0x4949;
+        const firstIfd = view.getUint32(tiffStart + 4, little);
+        const ifd0 = tiffStart + firstIfd;
+        if (ifd0 + 2 > view.byteLength) return null;
+
+        const leerAscii = (off, count) => {
+          if (off < 0 || off + count > view.byteLength) return "";
+          let out = "";
+          for (let i = 0; i < count; i++) {
+            const ch = view.getUint8(off + i);
+            if (ch === 0) break;
+            out += String.fromCharCode(ch);
+          }
+          return out;
+        };
+
+        const leerRacionales3 = (off) => {
+          if (off < 0 || off + 24 > view.byteLength) return null;
+          const out = [];
+          for (let k = 0; k < 3; k++) {
+            const num = view.getUint32(off + k * 8, little);
+            const den = view.getUint32(off + k * 8 + 4, little);
+            out.push(den ? num / den : 0);
+          }
+          return out;
+        };
+
+        const entries = view.getUint16(ifd0, little);
+        let gpsIfdOffset = null;
+        let exifIfdOffset = null;
+        let dateMs = null;
+
+        for (let i = 0; i < entries; i++) {
+          const ent = ifd0 + 2 + i * 12;
+          if (ent + 12 > view.byteLength) break;
+          const tag = view.getUint16(ent, little);
+          if (tag === 0x8825) {
+            gpsIfdOffset = tiffStart + view.getUint32(ent + 8, little);
+          } else if (tag === 0x8769) {
+            exifIfdOffset = tiffStart + view.getUint32(ent + 8, little);
+          } else if (tag === 0x0132 && !dateMs) {
+            const cnt = view.getUint32(ent + 4, little);
+            const valOff = cnt > 4 ? (tiffStart + view.getUint32(ent + 8, little)) : (ent + 8);
+            dateMs = parsearFechaExifAscii(leerAscii(valOff, cnt));
+          }
+        }
+
+        // Priorizar DateTimeOriginal (0x9003) / CreateDate (0x9004) dentro de ExifIFD
+        if (exifIfdOffset && exifIfdOffset + 2 <= view.byteLength) {
+          const exifEntries = view.getUint16(exifIfdOffset, little);
+          for (let i = 0; i < exifEntries; i++) {
+            const ent = exifIfdOffset + 2 + i * 12;
             if (ent + 12 > view.byteLength) break;
-            if (view.getUint16(ent, little) === 0x8825) {
-              gpsIfdOffset = tiffStart + view.getUint32(ent + 8, little);
-              break;
+            const tag = view.getUint16(ent, little);
+            if (tag === 0x9003 || tag === 0x9004) {
+              const cnt = view.getUint32(ent + 4, little);
+              const valOff = cnt > 4 ? (tiffStart + view.getUint32(ent + 8, little)) : (ent + 8);
+              const parsed = parsearFechaExifAscii(leerAscii(valOff, cnt));
+              if (parsed) {
+                dateMs = parsed;
+                if (tag === 0x9003) break;
+              }
             }
           }
-          if (!gpsIfdOffset || gpsIfdOffset + 2 > view.byteLength) return null;
+        }
 
+        let lat = null, lng = null;
+        if (gpsIfdOffset && gpsIfdOffset + 2 <= view.byteLength) {
           const gpsEntries = view.getUint16(gpsIfdOffset, little);
           let latRef = "N", lngRef = "E", latArr = null, lngArr = null;
-          const leerRacionales3 = (off) => {
-            if (off + 24 > view.byteLength) return null;
-            const out = [];
-            for (let k = 0; k < 3; k++) {
-              const num = view.getUint32(off + k * 8, little);
-              const den = view.getUint32(off + k * 8 + 4, little);
-              out.push(den ? num / den : 0);
-            }
-            return out;
-          };
-
           for (let i = 0; i < gpsEntries; i++) {
             const ent = gpsIfdOffset + 2 + i * 12;
             if (ent + 12 > view.byteLength) break;
             const tag = view.getUint16(ent, little);
-            if (tag === 1) latRef = String.fromCharCode(view.getUint8(ent + 8));
+            if (tag === 1) latRef = String.fromCharCode(view.getUint8(ent + 8)).toUpperCase();
             else if (tag === 2) latArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
-            else if (tag === 3) lngRef = String.fromCharCode(view.getUint8(ent + 8));
+            else if (tag === 3) lngRef = String.fromCharCode(view.getUint8(ent + 8)).toUpperCase();
             else if (tag === 4) lngArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
           }
           if (latArr && lngArr) {
-            let lat = latArr[0] + latArr[1] / 60 + latArr[2] / 3600;
-            let lng = lngArr[0] + lngArr[1] / 60 + lngArr[2] / 3600;
-            if (latRef === "S") lat = -lat;
-            if (lngRef === "W") lng = -lng;
-            if (isFinite(lat) && isFinite(lng) && (Math.abs(lat) > 0.01 || Math.abs(lng) > 0.01)) {
-              return { lat, lng };
+            let la = latArr[0] + latArr[1] / 60 + latArr[2] / 3600;
+            let lo = lngArr[0] + lngArr[1] / 60 + lngArr[2] / 3600;
+            if (latRef === "S") la = -la;
+            if (lngRef === "W") lo = -lo;
+            if (isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (Math.abs(la) > 0.01 || Math.abs(lo) > 0.01)) {
+              lat = la;
+              lng = lo;
             }
           }
         }
-        offset += len;
-      } else if ((marker & 0xFF00) !== 0xFF00) {
-        break;
-      } else {
-        const len = view.getUint16(offset, false);
-        offset += len;
+
+        if (lat !== null || dateMs !== null) {
+          return { lat, lng, dateMs };
+        }
       }
+
+      offset += segLen;
     }
   } catch (_) {}
   return null;
@@ -714,11 +770,17 @@ async function leerExifFoto(file) {
     }
   } catch (_) {}
 
-  if (lat === null || lng === null) {
+  if (lat === null || lng === null || !hasExifDate) {
     const fb = await leerExifJpegFallback(file);
     if (fb) {
-      lat = fb.lat;
-      lng = fb.lng;
+      if (lat === null && fb.lat !== null && fb.lng !== null) {
+        lat = fb.lat;
+        lng = fb.lng;
+      }
+      if (!hasExifDate && fb.dateMs) {
+        dateMs = fb.dateMs;
+        hasExifDate = true;
+      }
     }
   }
 
@@ -731,7 +793,6 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
   let blurScore = 999;
   let dHash = "";
   try {
-    // 1) Nitidez (Laplaciano 128x128)
     const size = 128;
     const c = document.createElement("canvas");
     c.width = size;
@@ -756,7 +817,6 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
     const mean = sum / n;
     blurScore = (sumSq / n) - (mean * mean);
 
-    // 2) Huella visual dHash 9x8 (64 bits -> 16 hex) para detectar fotos repetidas
     const hc = document.createElement("canvas");
     hc.width = 9;
     hc.height = 8;
@@ -847,7 +907,7 @@ function blobToBase64(blob) {
   });
 }
 
-// ==================== GPS EN VIVO ROBUSTO (DOBLE NIVEL: RÁPIDO + ALTA PRECISIÓN) ====================
+// ==================== GPS EN VIVO ROBUSTO (RÁPIDO POR RED + ALTA PRECISIÓN RECUPERABLE) ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -864,14 +924,16 @@ function formatearDistanciaHumana(metros) {
 }
 
 let _gpsWatchId = null;
+let _gpsRetryTimer = null;
+let _gpsPermisoDenegado = false;
 
 function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
   const acc = Math.round(pos.coords.accuracy || 0);
   const ahora = Date.now();
   const prev = FTTH_STATE.gpsLive;
 
-  // No degradar una lectura precisa reciente (<15 s) con una lectura imprecisa de red
-  if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 15000 && acc > (prev.acc * 2)) {
+  // No degradar una lectura precisa reciente (<20 s) con una lectura imprecisa de red
+  if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 20000 && acc > Math.max(80, prev.acc * 2)) {
     return;
   }
 
@@ -891,50 +953,70 @@ function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
   if (typeof window.onGpsActualizado === "function") window.onGpsActualizado(FTTH_STATE.gpsLive);
 }
 
+function pedirLecturaRapidaRedGps() {
+  if (!navigator.geolocation || _gpsPermisoDenegado) return;
+  navigator.geolocation.getCurrentPosition(
+    pos => aplicarPosicionGpsVivo(pos, false),
+    () => {},
+    { enableHighAccuracy: false, maximumAge: 60000, timeout: 6500 }
+  );
+}
+
+function iniciarWatchAltaPrecisionGps() {
+  if (!navigator.geolocation || _gpsPermisoDenegado) return;
+  clearTimeout(_gpsRetryTimer);
+  if (_gpsWatchId !== null) {
+    try { navigator.geolocation.clearWatch(_gpsWatchId); } catch (_) {}
+    _gpsWatchId = null;
+  }
+
+  _gpsWatchId = navigator.geolocation.watchPosition(
+    pos => aplicarPosicionGpsVivo(pos, true),
+    err => {
+      if (err && err.code === 1) {
+        _gpsPermisoDenegado = true;
+        const dot = document.getElementById("gpsLiveDot");
+        const txt = document.getElementById("gpsLiveText");
+        if (dot) dot.style.backgroundColor = "#f87171";
+        if (txt) txt.textContent = "Permiso GPS denegado";
+        return;
+      }
+      // Si falla o vence alta precisión (PC/interior), hacer lectura rápida por red y reintentar alta precisión en 10 s
+      pedirLecturaRapidaRedGps();
+      if (!FTTH_STATE.gpsLive.ok) {
+        const dot = document.getElementById("gpsLiveDot");
+        const txt = document.getElementById("gpsLiveText");
+        if (dot) dot.style.backgroundColor = "#fbbf24";
+        if (txt) txt.textContent = "Buscando señal GPS...";
+      }
+      clearTimeout(_gpsRetryTimer);
+      _gpsRetryTimer = setTimeout(() => {
+        if (!document.hidden && !_gpsPermisoDenegado) iniciarWatchAltaPrecisionGps();
+      }, 10000);
+    },
+    { enableHighAccuracy: true, maximumAge: 6000, timeout: 14000 }
+  );
+}
+
 function iniciarGpsVivo() {
   if (!navigator.geolocation) {
     const txt = document.getElementById("gpsLiveText");
     if (txt) txt.textContent = "GPS no disponible";
     return;
   }
-
-  // 1) Lectura rápida inmediata por Wi-Fi/red (ideal para PC e interiores)
-  navigator.geolocation.getCurrentPosition(
-    pos => aplicarPosicionGpsVivo(pos, false),
-    () => {},
-    { enableHighAccuracy: false, maximumAge: 60000, timeout: 7000 }
-  );
-
-  // 2) Seguimiento continuo de alta precisión con fallback automático a red
-  const arrancarWatch = (highAcc) => {
-    if (_gpsWatchId !== null) {
-      try { navigator.geolocation.clearWatch(_gpsWatchId); } catch (_) {}
-    }
-    _gpsWatchId = navigator.geolocation.watchPosition(
-      pos => aplicarPosicionGpsVivo(pos, highAcc),
-      err => {
-        if (highAcc && err && err.code !== 1) {
-          // Si falla alta precisión (timeout o señal débil en PC/garaje), bajar a modo red sin quedarse muerto
-          arrancarWatch(false);
-          return;
-        }
-        if (!FTTH_STATE.gpsLive.ok) {
-          const dot = document.getElementById("gpsLiveDot");
-          const txt = document.getElementById("gpsLiveText");
-          if (dot) dot.style.backgroundColor = "#f87171";
-          if (txt) txt.textContent = err && err.code === 1 ? "Permiso GPS denegado" : "Sin señal GPS";
-        }
-      },
-      {
-        enableHighAccuracy: highAcc,
-        maximumAge: highAcc ? 8000 : 30000,
-        timeout: highAcc ? 14000 : 20000
-      }
-    );
-  };
-
-  arrancarWatch(true);
+  _gpsPermisoDenegado = false;
+  pedirLecturaRapidaRedGps();
+  iniciarWatchAltaPrecisionGps();
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && navigator.geolocation && !_gpsPermisoDenegado) {
+    if (!FTTH_STATE.gpsLive.ok || (Date.now() - FTTH_STATE.gpsLive.ts) > 30000) {
+      pedirLecturaRapidaRedGps();
+      iniciarWatchAltaPrecisionGps();
+    }
+  }
+});
 
 function buscarPuebloYCercanosPorGps(lat, lng) {
   if (typeof lat !== "number" || typeof lng !== "number") return null;
@@ -971,7 +1053,6 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
     };
   }
 
-  // Respaldo ampliado a 18 km para pedanías y zonas periféricas
   let mejor = null;
   CATALOGO_PUEBLOS_BASE.forEach(p => {
     if (typeof p.lat === "number" && typeof p.lng === "number") {
@@ -984,7 +1065,7 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
   return mejor;
 }
 
-// ==================== MENÚ JERÁRQUICO DE PUEBLOS (SOLO 3 PROVINCIAS OFICIALES) ====================
+// ==================== MENÚ JERÁRQUICO DE PUEBLOS Y CIERRE EXTERIOR UNIVERSAL ====================
 function abrirMenuPueblo(event, menuId, contexto) {
   if (event) event.stopPropagation();
   cerrarFlotantes(menuId);
@@ -1047,7 +1128,6 @@ function renderizarPueblosEnMenu(menu, provincia, pueblos, contexto) {
 }
 
 function cerrarFlotantes(exceptMenuId) {
-  // Si el usuario acaba de soltar una ruleta (aunque sea fuera de ella), NO cerrar nada
   if (window.__ftthWheelJustInteracted) return;
 
   document.querySelectorAll(".custom-dd-menu").forEach(m => {
@@ -1058,6 +1138,18 @@ function cerrarFlotantes(exceptMenuId) {
     window.onCerrarRuletasCabecera();
   }
 }
+
+// Listener en document: cubre también los márgenes laterales exteriores en PC (fuera del max-width de body)
+document.addEventListener("click", e => {
+  if (window.__ftthWheelJustInteracted) return;
+  const t = e.target;
+  if (t && typeof t.closest === "function") {
+    if (t.closest(".wheel-drawer, .custom-dd-menu, .dots-menu, .element-title-btn, .pueblo-pill, .dots-btn")) {
+      return;
+    }
+  }
+  cerrarFlotantes();
+});
 
 // ==================== VISOR ZOOM UNIVERSAL (NO CIERRA AL SOLTAR ARRASTRE) ====================
 function aplicarTransformZoom() {
@@ -1285,17 +1377,22 @@ window.addEventListener("popstate", () => {
 });
 
 window.handleAndroidBack = function (desdePopstate) {
-  // 1) Visor zoom
   if (document.getElementById("zoomModal")?.style.display === "flex") {
     cerrarZoom();
     return "HANDLED";
   }
 
-  // 2) Modales abiertos
+  const moverEl = document.getElementById("moverFotoModal");
+  if (moverEl && moverEl.style.display === "flex") {
+    if (typeof window.cerrarModalMover === "function") window.cerrarModalMover();
+    else moverEl.style.display = "none";
+    return "HANDLED";
+  }
+
   const modales = [
     "pinAdminModal", "ajustesModal", "confirmarSubidaModal",
     "confirmarRestaurarModal", "avisoCambioCompletarModal", "historialModal",
-    "potenciaModal", "addFotoModal", "fotosDriveModal", "moverFotoModal"
+    "potenciaModal", "addFotoModal", "fotosDriveModal"
   ];
   for (const id of modales) {
     const el = document.getElementById(id);
@@ -1305,27 +1402,24 @@ window.handleAndroidBack = function (desdePopstate) {
     }
   }
 
-  // 3) Popup del mapa
   const mp = document.getElementById("mapaPopupElemento");
   if (mp && mp.style.display === "block") {
-    cerrarPopupMapa();
+    if (typeof cerrarPopupMapa === "function") cerrarPopupMapa();
+    else mp.style.display = "none";
     return "HANDLED";
   }
 
-  // 4) Ruleta abierta en Captura
   if (typeof window.hayRuletaAbierta === "function" && window.hayRuletaAbierta()) {
     window.__ftthWheelJustInteracted = false;
     window.onCerrarRuletasCabecera();
     return "HANDLED";
   }
 
-  // 5) Pila real de vistas/sub-niveles/pestañas en app.js
   if (typeof window.retrocederPasoApp === "function") {
     const consumido = window.retrocederPasoApp();
     if (consumido) return "HANDLED";
   }
 
-  // En navegador PC, si no queda historial propio, evitar salir por accidente la primera vez
   if (desdePopstate) return "EXIT";
   return "EXIT";
 };
