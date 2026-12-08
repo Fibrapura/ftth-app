@@ -1,13 +1,14 @@
-const CACHE_NAME = "ftth-studio-v4";
-const CDN_CACHE = "ftth-studio-cdn-v4";
+const CACHE_NAME = "ftth-studio-v42";
+const CDN_CACHE = "ftth-studio-cdn-v42";
 
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./core.js",
-  "./mapa-dxf.js",
-  "./app.js",
+  "./styles.css?v=4.2",
+  "./core.js?v=4.2",
+  "./ruleta.js?v=4.2",
+  "./mapa-dxf.js?v=4.2",
+  "./app.js?v=4.2",
   "./manifest.json",
   "./icon.svg"
 ];
@@ -83,5 +84,4 @@ self.addEventListener("fetch", e => {
       return cached || (await netPromise) || new Response("", { status: 503 });
     })());
   }
-  // Todo lo demás (Apps Script, teselas satélite/PNOA, Nominatim): Network-Only
 });
