@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.3 — CORE.JS
+// FTTH STUDIO PRO v4.4 — CORE.JS
 // Red (/exec), GPS doble nivel con recuperación, EXIF binario 256 KB (GPS+Fecha),
-// CTO 99-999, dHash, cierre exterior en document, Zoom universal y Atrás real
+// Parser flexible seguro, CTO 99-999, dHash, cierre en document y Atrás real
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -111,46 +111,61 @@ function vibrarCorto(ms = 28) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
 }
 
-// ==================== REGLAMENTO Y FORMATO VISUAL UNIFICADO (CTO 99-999, RESTO 99) ====================
+// ==================== PARSER FLEXIBLE SEGURO Y FORMATO VISUAL ====================
+// Acepta guiones/espacios opcionales, palabras NODO/CTO/EMPALME y sin ceros a la izquierda.
+// Bloquea notas de fibras (# 1-4, 1-8), fechas (06-10-26), carreteras (N-332) y otras operadoras.
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
-  const padded = " " + String(raw).trim().toUpperCase() + " ";
+  const limpio = String(raw)
+    .toUpperCase()
+    .replace(/#\s*\d{1,2}\s*-\s*\d{1,2}/g, " ");
+  const padded = " " + limpio.trim() + " ";
+  const pad2 = n => String(n).padStart(2, "0");
 
-  // 1) Empalme RD: E-XX-XX (01..99)
-  let m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*(\d{2})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
-  if (m) {
-    const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
-      return { tipo: "EMPALME_RD", codigo: `E-${m[1]}-${m[2]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: n2, prefijo: "" };
-    }
-  }
-
-  // 2) Empalme RA: E-<PREFIJO_OFICIAL>-XX (01..99)
-  m = padded.match(/(?:^|[^A-Z0-9-])E\s*-\s*([A-Z]{3,4})\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
+  // 1) Empalme RA: E-VPLA-01, E-VPLA-1, EVPLA01, E VPLA 2, EMPALME VPLA 2
+  let m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?A\.?)?[\s-]+|E[\s-]*)([A-Z]{3,4})[\s-]*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
     if (n2 >= 1 && n2 <= 99) {
-      return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${m[2]}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
+      return { tipo: "EMPALME_RA", codigo: `E-${m[1]}-${pad2(n2)}`, nodo: "Empalmes RA", numNodo: 1, numCaja: n2, prefijo: m[1] };
     }
   }
 
-  // 3) CTO: XX-XX (01..99) o XX-XXX (100..999), con o sin prefijo "CTO"
-  m = padded.match(/(?:^|[^A-Z0-9-])(?:CTO\s+)?(\d{2})\s*-\s*(\d{2,3})(?=$|[^A-Z0-9-])/);
+  // 2) Empalme RD: E-24-02, E-24-2, E24-02, E 24 2, EMPALME 24-2, EMPALME RD 24 02
+  m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?D\.?)?[\s-]+|E[\s-]*)(\d{1,2})(?:\s*-\s*|\s+)(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
-    const ok2 = m[2].length === 2 && n2 >= 1 && n2 <= 99;
-    const ok3 = m[2].length === 3 && n2 >= 100 && n2 <= 999;
-    if (n1 >= 1 && n1 <= 99 && (ok2 || ok3)) {
-      return { tipo: "CTO", codigo: `${m[1]}-${m[2]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
+      return { tipo: "EMPALME_RD", codigo: `E-${pad2(n1)}-${pad2(n2)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
     }
   }
 
-  // 4) Nodo: N-XX (01..99)
-  m = padded.match(/(?:^|[^A-Z0-9-])N\s*-\s*(\d{2})(?=$|[^A-Z0-9-])/);
+  // 3) CTO con palabra explícita: CTO 17-37, CTO17-37, CTO 3-2, CTO 3 2, CTO 20-145
+  m = padded.match(/(?:^|[^A-Z0-9-#])CTO[\s-]*(\d{1,2})(?:\s*-\s*|\s+)(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
-    const n1 = Number(m[1]);
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
+      const cStr = n2 < 100 ? pad2(n2) : String(n2);
+      return { tipo: "CTO", codigo: `${pad2(n1)}-${cStr}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  // 4) CTO sin prefijo: 17-37, 20-145, 13-1, 3-02 (exige al menos un bloque de 2+ dígitos)
+  m = padded.match(/(?:^|[^A-Z0-9-#])(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999 && (m[1].length >= 2 || m[2].length >= 2)) {
+      const cStr = n2 < 100 ? pad2(n2) : String(n2);
+      return { tipo: "CTO", codigo: `${pad2(n1)}-${cStr}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: n2, prefijo: "" };
+    }
+  }
+
+  // 5) Nodo: NODO29, NODO 29, NODO-5, N-05, N-5, N 5, N05, N29 (descarta N-332)
+  m = padded.match(/(?:^|[^A-Z0-9-#])(?:NODO[\s-]*(\d{1,2})|N(?:\s*-\s*|\s+)(\d{1,2})|N(\d{2}))(?=$|[^A-Z0-9-])/);
+  if (m) {
+    const n1 = Number(m[1] || m[2] || m[3]);
     if (n1 >= 1 && n1 <= 99) {
-      return { tipo: "NODO", codigo: `N-${m[1]}`, nodo: `Nodo ${m[1]}`, numNodo: n1, numCaja: 1, prefijo: "" };
+      return { tipo: "NODO", codigo: `N-${pad2(n1)}`, nodo: `Nodo ${pad2(n1)}`, numNodo: n1, numCaja: 1, prefijo: "" };
     }
   }
 
@@ -633,9 +648,7 @@ async function leerExifJpegFallback(file) {
       const markerLow = view.getUint8(offset);
       offset++;
 
-      // SOS (0xDA) o EOI (0xD9): fin de cabeceras
       if (markerLow === 0xDA || markerLow === 0xD9) break;
-      // Marcadores sin payload (RST0..7, SOI, TEM)
       if ((markerLow >= 0xD0 && markerLow <= 0xD8) || markerLow === 0x01 || markerLow === 0x00) continue;
 
       if (offset + 2 > view.byteLength) break;
@@ -691,7 +704,6 @@ async function leerExifJpegFallback(file) {
           }
         }
 
-        // Priorizar DateTimeOriginal (0x9003) / CreateDate (0x9004) dentro de ExifIFD
         if (exifIfdOffset && exifIfdOffset + 2 <= view.byteLength) {
           const exifEntries = view.getUint16(exifIfdOffset, little);
           for (let i = 0; i < exifEntries; i++) {
@@ -932,7 +944,6 @@ function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
   const ahora = Date.now();
   const prev = FTTH_STATE.gpsLive;
 
-  // No degradar una lectura precisa reciente (<20 s) con una lectura imprecisa de red
   if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 20000 && acc > Math.max(80, prev.acc * 2)) {
     return;
   }
@@ -981,7 +992,6 @@ function iniciarWatchAltaPrecisionGps() {
         if (txt) txt.textContent = "Permiso GPS denegado";
         return;
       }
-      // Si falla o vence alta precisión (PC/interior), hacer lectura rápida por red y reintentar alta precisión en 10 s
       pedirLecturaRapidaRedGps();
       if (!FTTH_STATE.gpsLive.ok) {
         const dot = document.getElementById("gpsLiveDot");
@@ -1139,7 +1149,6 @@ function cerrarFlotantes(exceptMenuId) {
   }
 }
 
-// Listener en document: cubre también los márgenes laterales exteriores en PC (fuera del max-width de body)
 document.addEventListener("click", e => {
   if (window.__ftthWheelJustInteracted) return;
   const t = e.target;
@@ -1391,7 +1400,8 @@ window.handleAndroidBack = function (desdePopstate) {
 
   const modales = [
     "pinAdminModal", "ajustesModal", "confirmarSubidaModal",
-    "confirmarRestaurarModal", "avisoCambioCompletarModal", "historialModal",
+    "confirmarRestaurarModal", "confirmarCerrarCajaModal",
+    "avisoCambioCompletarModal", "historialModal",
     "potenciaModal", "addFotoModal", "fotosDriveModal"
   ];
   for (const id of modales) {
