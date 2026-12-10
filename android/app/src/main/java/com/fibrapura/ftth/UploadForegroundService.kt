@@ -18,6 +18,8 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.LinkedHashMap
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,11 +31,22 @@ class UploadForegroundService : Service() {
         fun onCompleted(resultJson: String)
     }
 
+    private data class BoxSummary(
+        val pueblo: String,
+        val codigo: String,
+        val tipo: String,
+        var count: Int
+    )
+
     companion object {
         private const val CHANNEL_ID = "ftth_upload_channel"
         private const val NOTIF_ID_PROGRESS = 4001
         private const val NOTIF_ID_RESULT = 4002
         private const val QUEUE_DIR = "ftth_upload_queue"
+
+        const val EXTRA_NOTIF_PUEBLO = "extra_notif_pueblo"
+        const val EXTRA_NOTIF_CODIGO = "extra_notif_codigo"
+        const val EXTRA_NOTIF_TIPO = "extra_notif_tipo"
 
         private val queueLock = Any()
         private val isRunning = AtomicBoolean(false)
@@ -148,7 +161,7 @@ class UploadForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notif = construirNotificacionProgreso("Preparando subida a Google Drive...")
+        val notif = construirNotificacionProgreso("Preparando subida...")
         iniciarEnPrimerPlano(notif)
 
         if (isRunning.compareAndSet(false, true)) {
@@ -165,6 +178,17 @@ class UploadForegroundService : Service() {
         super.onDestroy()
     }
 
+    private fun plural(n: Int, sing: String, plur: String): String {
+        return "$n ${if (n == 1) sing else plur}"
+    }
+
+    private fun formatearCodigoVisible(tipo: String, codigo: String): String {
+        val c = codigo.trim()
+        if (c.isEmpty()) return ""
+        val esCto = tipo.equals("CTO", ignoreCase = true) || Regex("^\\d{2}-\\d{2,3}$").matches(c)
+        return if (esCto && !c.uppercase(Locale.ROOT).startsWith("CTO ")) "CTO $c" else c
+    }
+
     private fun iniciarEnPrimerPlano(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID_PROGRESS, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -178,10 +202,10 @@ class UploadForegroundService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Subidas a Google Drive",
+                "Subidas FTTH",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Muestra el progreso de subida de fotos FTTH en segundo plano"
+                description = "Progreso y resumen de subidas de fotos FTTH"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -199,7 +223,7 @@ class UploadForegroundService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("FTTH Studio · Subiendo a Drive")
+            .setContentTitle("FTTH Studio · Subiendo")
             .setContentText(texto)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -212,23 +236,45 @@ class UploadForegroundService : Service() {
         nm.notify(NOTIF_ID_PROGRESS, construirNotificacionProgreso(texto))
     }
 
-    private fun mostrarNotificacionResultado(titulo: String, texto: String) {
+    private fun mostrarNotificacionResultado(
+        titulo: String,
+        textoResumen: String,
+        lineasDetalle: List<String>,
+        destino: BoxSummary?
+    ) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (destino != null) {
+                putExtra(EXTRA_NOTIF_PUEBLO, destino.pueblo)
+                putExtra(EXTRA_NOTIF_CODIGO, destino.codigo)
+                putExtra(EXTRA_NOTIF_TIPO, destino.tipo)
+            }
         }
         val pi = PendingIntent.getActivity(
-            this, 1, openIntent,
+            this,
+            NOTIF_ID_RESULT,
+            openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val notif = NotificationCompat.Builder(this, CHANNEL_ID)
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle(titulo)
-            .setContentText(texto)
+            .setContentText(textoResumen)
             .setAutoCancel(true)
             .setContentIntent(pi)
-            .build()
-        nm.notify(NOTIF_ID_RESULT, notif)
+
+        if (lineasDetalle.size > 1) {
+            val inbox = NotificationCompat.InboxStyle().setBigContentTitle(titulo)
+            lineasDetalle.take(7).forEach { inbox.addLine(it) }
+            if (lineasDetalle.size > 7) {
+                inbox.setSummaryText("+${lineasDetalle.size - 7} más")
+            }
+            builder.setStyle(inbox)
+        }
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID_RESULT, builder.build())
     }
 
     private fun siguienteArchivoPendiente(): File? {
@@ -254,11 +300,13 @@ class UploadForegroundService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FTTHStudio::UploadWakeLock")
         try {
-            wakeLock.acquire(10 * 60 * 1000L) // Tope de seguridad 10 min
+            wakeLock.acquire(10 * 60 * 1000L)
         } catch (_: Exception) {}
 
         var subidasOk = 0
         var fallidas = 0
+        val cajasSubidas = LinkedHashMap<String, BoxSummary>()
+        var ultimaCaja: BoxSummary? = null
 
         try {
             while (true) {
@@ -280,15 +328,17 @@ class UploadForegroundService : Service() {
                     continue
                 }
 
-                val codigo = item.optString("codigo", "")
-                val vista = item.optString("vista", "")
-                val pueblo = item.optString("pueblo", "")
-                actualizarNotificacionProgreso("$codigo · $vista ($pendientesAhora restante${if (pendientesAhora == 1) "" else "s"})")
+                val codigo = item.optString("codigo", "").trim()
+                val tipo = item.optString("tipo", "").trim()
+                val vista = item.optString("vista", "").trim()
+                val pueblo = item.optString("pueblo", "").trim()
+                val codVis = formatearCodigoVisible(tipo, codigo)
+
+                actualizarNotificacionProgreso("$codVis · $vista (${plural(pendientesAhora, "restante", "restantes")})")
 
                 var exito = false
                 var respJson: JSONObject? = null
 
-                // Hasta 2 intentos rápidos ante micro-cortes de 4G
                 for (intento in 1..2) {
                     respJson = enviarFotoAppsScript(item)
                     if (respJson != null && respJson.optBoolean("ok", false)) {
@@ -304,9 +354,22 @@ class UploadForegroundService : Service() {
                     subidasOk++
                     synchronized(queueLock) { file.delete() }
 
+                    val codigoFinal = respJson.optString("codigo", codigo).ifBlank { codigo }
+                    val tipoFinal = respJson.optJSONObject("elementoActualizado")?.optString("tipo", tipo)?.ifBlank { tipo } ?: tipo
+                    val boxKey = "$pueblo|$codigoFinal"
+                    val summary = cajasSubidas[boxKey]
+                    if (summary != null) {
+                        summary.count++
+                        ultimaCaja = summary
+                    } else {
+                        val nuevo = BoxSummary(pueblo, codigoFinal, tipoFinal, 1)
+                        cajasSubidas[boxKey] = nuevo
+                        ultimaCaja = nuevo
+                    }
+
                     val evento = JSONObject().apply {
                         put("pueblo", pueblo)
-                        put("codigo", respJson.optString("codigo", codigo))
+                        put("codigo", codigoFinal)
                         if (!respJson.isNull("elementoActualizado")) {
                             put("elementoActualizado", respJson.get("elementoActualizado"))
                         }
@@ -329,16 +392,36 @@ class UploadForegroundService : Service() {
             isRunning.set(false)
             notifyProgress(this)
 
+            val listaCajas = cajasSubidas.values.toList()
+
             if (fallidas > 0) {
-                mostrarNotificacionResultado(
-                    "FTTH Studio · Subida incompleta",
-                    "✅ $subidasOk subidas · 📡 $fallidas en cola sin red (reintento automático al volver cobertura)"
-                )
+                val titulo = if (listaCajas.size == 1) {
+                    val b = listaCajas[0]
+                    "${formatearCodigoVisible(b.tipo, b.codigo)} · ${b.pueblo}"
+                } else {
+                    "Subida incompleta"
+                }
+                val texto = "${plural(subidasOk, "foto subida", "fotos subidas")} · ${plural(fallidas, "pendiente sin red", "pendientes sin red")}"
+                val detalles = listaCajas.map { b ->
+                    "${formatearCodigoVisible(b.tipo, b.codigo)} · ${b.pueblo} (${plural(b.count, "foto", "fotos")})"
+                }
+                mostrarNotificacionResultado(titulo, texto, detalles, ultimaCaja)
             } else if (subidasOk > 0) {
-                mostrarNotificacionResultado(
-                    "FTTH Studio · Subida completada",
-                    "✅ $subidasOk foto(s) subidas correctamente a Google Drive"
-                )
+                if (listaCajas.size == 1) {
+                    val b = listaCajas[0]
+                    val titulo = "${formatearCodigoVisible(b.tipo, b.codigo)} · ${b.pueblo}"
+                    val texto = plural(b.count, "foto subida", "fotos subidas")
+                    mostrarNotificacionResultado(titulo, texto, emptyList(), b)
+                } else {
+                    val titulo = plural(listaCajas.size, "caja subida", "cajas subidas")
+                    val textoResumen = listaCajas.joinToString(", ") { b ->
+                        "${formatearCodigoVisible(b.tipo, b.codigo)} (${b.pueblo})"
+                    }
+                    val detalles = listaCajas.map { b ->
+                        "${formatearCodigoVisible(b.tipo, b.codigo)} · ${b.pueblo} (${plural(b.count, "foto", "fotos")})"
+                    }
+                    mostrarNotificacionResultado(titulo, textoResumen, detalles, ultimaCaja)
+                }
             }
 
             try {
@@ -350,7 +433,6 @@ class UploadForegroundService : Service() {
         }
     }
 
-    // POST seguro hacia Google Apps Script con salto manual 302 -> GET (evita HTTP 405)
     private fun enviarFotoAppsScript(item: JSONObject): JSONObject? {
         val execUrl = item.optString("execUrl", "").trim()
         if (execUrl.isEmpty()) return null
