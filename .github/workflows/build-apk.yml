@@ -94,7 +94,7 @@ jobs:
                   minSdk 24
                   targetSdk 34
                   versionCode 40 + buildNum
-                  versionName "4.0.${buildNum}"
+                  versionName "4.5.${buildNum}"
               }
 
               signingConfigs {
