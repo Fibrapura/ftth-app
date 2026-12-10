@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.4 — CORE.JS
-// Red (/exec), GPS doble nivel con recuperación, EXIF binario 256 KB (GPS+Fecha),
-// Parser flexible seguro, CTO 99-999, dHash, cierre en document y Atrás real
+// FTTH STUDIO PRO v4.5 — CORE.JS
+// Red (/exec), GPS compacto doble nivel, EXIF binario 256 KB, Parser flexible,
+// plurales reales, Emplazamiento F/R/A/P, Zoom con menú ⋮ y Atrás real
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -69,12 +69,13 @@ window.FTTH_STATE = {
     movedDuringDrag: false,
     justDragged: false,
     lastTapTs: 0,
+    menuOpen: false,
     inited: false
   },
   online: navigator.onLine
 };
 
-// ==================== UTILIDADES GENERALES ====================
+// ==================== UTILIDADES GENERALES Y SINGULAR/PLURAL ====================
 function normTexto(str) {
   return String(str || "")
     .trim()
@@ -90,6 +91,26 @@ function escapeHtml(str) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function plural(n, singular, pluralWord) {
+  const num = Number(n) || 0;
+  return `${num} ${num === 1 ? singular : pluralWord}`;
+}
+
+function textoFaltanVistas(faltanArr) {
+  const arr = Array.isArray(faltanArr) ? faltanArr.filter(Boolean) : [];
+  if (!arr.length) return "";
+  return arr.length === 1 ? `Falta: ${arr[0]}` : `Faltan: ${arr.join(", ")}`;
+}
+
+function etiquetaEmplazamiento(emp) {
+  const k = String(emp || "").trim().toUpperCase();
+  if (k === "F") return "Fachada";
+  if (k === "R") return "Registro";
+  if (k === "A") return "Arqueta";
+  if (k === "P") return "Poste";
+  return "";
 }
 
 function generarUid(prefijo) {
@@ -112,8 +133,6 @@ function vibrarCorto(ms = 28) {
 }
 
 // ==================== PARSER FLEXIBLE SEGURO Y FORMATO VISUAL ====================
-// Acepta guiones/espacios opcionales, palabras NODO/CTO/EMPALME y sin ceros a la izquierda.
-// Bloquea notas de fibras (# 1-4, 1-8), fechas (06-10-26), carreteras (N-332) y otras operadoras.
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const limpio = String(raw)
@@ -414,13 +433,13 @@ function getExecUrl() {
 function interpretarRespuestaAppsScript(resp, textBody) {
   const trimmed = String(textBody || "").trim();
   if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.includes("accounts.google.com")) {
-    throw new Error("PERMISOS_GAS: Google Apps Script devolvió una pantalla de acceso en vez de JSON. Revisa que esté desplegado como 'Cualquier persona'.");
+    throw new Error("PERMISOS_GAS: Revisa que el script esté desplegado para 'Cualquier persona'.");
   }
   let data;
   try {
     data = JSON.parse(trimmed);
   } catch (_) {
-    throw new Error(`HTTP ${resp.status}: Respuesta inesperada del servidor (${trimmed.slice(0, 90)})`);
+    throw new Error(`HTTP ${resp.status}: Respuesta inesperada (${trimmed.slice(0, 90)})`);
   }
   if (data && data.error === "PIN_INVALIDO") {
     throw new Error("PIN_INVALIDO");
@@ -472,7 +491,7 @@ async function apiPost(payloadObj, timeoutMs = 42000) {
     const text = await resp.text();
     return interpretarRespuestaAppsScript(resp, text);
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("TIMEOUT: Tiempo de espera agotado al conectar con Drive.");
+    if (err.name === "AbortError") throw new Error("TIMEOUT: Tiempo de espera agotado.");
     throw err;
   } finally {
     clearTimeout(timer);
@@ -532,13 +551,13 @@ async function enviarPinDesbloqueo() {
     let msg = err.message || "Error de conexión.";
     if (msg === "PIN_INVALIDO") msg = "PIN incorrecto.";
     else if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
-      msg = "Red/CORS bloqueado por el navegador o extensión (" + msg + ").";
+      msg = "Red bloqueada (" + msg + ").";
     }
     errEl.textContent = msg;
     errEl.style.display = "block";
   } finally {
     btn.disabled = false;
-    btn.textContent = "Desbloquear App";
+    btn.textContent = "Entrar";
   }
 }
 
@@ -570,7 +589,7 @@ async function validarPinDesarrollador() {
   const pinAdmin = String(inp ? inp.value : "").trim();
 
   if (!pinAdmin) {
-    errEl.textContent = "Introduce el PIN de desarrollador.";
+    errEl.textContent = "Introduce el PIN.";
     errEl.style.display = "block";
     return;
   }
@@ -582,7 +601,7 @@ async function validarPinDesarrollador() {
   try {
     const res = await apiPost({ action: "validarAdmin", pinAdmin: pinAdmin }, 15000);
     if (!res || !res.ok) {
-      errEl.textContent = "PIN de desarrollador incorrecto.";
+      errEl.textContent = "PIN incorrecto.";
       errEl.style.display = "block";
       return;
     }
@@ -593,11 +612,11 @@ async function validarPinDesarrollador() {
     if (typeof window.refrescarResumenAjustesDxf === "function") window.refrescarResumenAjustesDxf();
     document.getElementById("ajustesModal").style.display = "flex";
   } catch (err) {
-    errEl.textContent = "Error validando PIN: " + (err.message || "Sin conexión");
+    errEl.textContent = "Error: " + (err.message || "Sin conexión");
     errEl.style.display = "block";
   } finally {
     btn.disabled = false;
-    btn.textContent = "Entrar en Ajustes";
+    btn.textContent = "Entrar";
   }
 }
 
@@ -919,7 +938,7 @@ function blobToBase64(blob) {
   });
 }
 
-// ==================== GPS EN VIVO ROBUSTO (RÁPIDO POR RED + ALTA PRECISIÓN RECUPERABLE) ====================
+// ==================== GPS EN VIVO COMPACTO (DOBLE NIVEL RECUPERABLE) ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -960,7 +979,7 @@ function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
   const dot = document.getElementById("gpsLiveDot");
   const txt = document.getElementById("gpsLiveText");
   if (dot) dot.style.backgroundColor = acc <= 35 ? "#34d399" : "#fbbf24";
-  if (txt) txt.textContent = acc >= 1000 ? `GPS ±${(acc / 1000).toFixed(1)} km` : `GPS ±${acc} m`;
+  if (txt) txt.textContent = acc >= 1000 ? `±${(acc / 1000).toFixed(1)} km` : `±${acc} m`;
   if (typeof window.onGpsActualizado === "function") window.onGpsActualizado(FTTH_STATE.gpsLive);
 }
 
@@ -989,7 +1008,7 @@ function iniciarWatchAltaPrecisionGps() {
         const dot = document.getElementById("gpsLiveDot");
         const txt = document.getElementById("gpsLiveText");
         if (dot) dot.style.backgroundColor = "#f87171";
-        if (txt) txt.textContent = "Permiso GPS denegado";
+        if (txt) txt.textContent = "Sin GPS";
         return;
       }
       pedirLecturaRapidaRedGps();
@@ -997,7 +1016,7 @@ function iniciarWatchAltaPrecisionGps() {
         const dot = document.getElementById("gpsLiveDot");
         const txt = document.getElementById("gpsLiveText");
         if (dot) dot.style.backgroundColor = "#fbbf24";
-        if (txt) txt.textContent = "Buscando señal GPS...";
+        if (txt) txt.textContent = "Sin GPS";
       }
       clearTimeout(_gpsRetryTimer);
       _gpsRetryTimer = setTimeout(() => {
@@ -1010,8 +1029,10 @@ function iniciarWatchAltaPrecisionGps() {
 
 function iniciarGpsVivo() {
   if (!navigator.geolocation) {
+    const dot = document.getElementById("gpsLiveDot");
     const txt = document.getElementById("gpsLiveText");
-    if (txt) txt.textContent = "GPS no disponible";
+    if (dot) dot.style.backgroundColor = "#f87171";
+    if (txt) txt.textContent = "Sin GPS";
     return;
   }
   _gpsPermisoDenegado = false;
@@ -1153,14 +1174,31 @@ document.addEventListener("click", e => {
   if (window.__ftthWheelJustInteracted) return;
   const t = e.target;
   if (t && typeof t.closest === "function") {
+    if (t.closest(".zoom-dots-btn, .zoom-dots-menu")) return;
     if (t.closest(".wheel-drawer, .custom-dd-menu, .dots-menu, .element-title-btn, .pueblo-pill, .dots-btn")) {
       return;
     }
   }
+  cerrarMenuZoom();
   cerrarFlotantes();
 });
 
-// ==================== VISOR ZOOM UNIVERSAL (NO CIERRA AL SOLTAR ARRASTRE) ====================
+// ==================== VISOR ZOOM UNIVERSAL CON MENÚ ⋮ EN GRANDE ====================
+function cerrarMenuZoom() {
+  const menu = document.getElementById("zoomDotsMenu");
+  if (menu) menu.style.display = "none";
+  FTTH_STATE.zoom.menuOpen = false;
+}
+
+function toggleMenuZoom(event) {
+  if (event) event.stopPropagation();
+  const menu = document.getElementById("zoomDotsMenu");
+  if (!menu) return;
+  const abrir = menu.style.display !== "block";
+  menu.style.display = abrir ? "block" : "none";
+  FTTH_STATE.zoom.menuOpen = abrir;
+}
+
 function aplicarTransformZoom() {
   const z = FTTH_STATE.zoom;
   const img = document.getElementById("zoomImg");
@@ -1203,9 +1241,16 @@ function iniciarEventosZoomUniversal() {
 
   const dist2 = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 
-  img.addEventListener("click", e => e.stopPropagation());
+  img.addEventListener("click", e => {
+    e.stopPropagation();
+    if (z.menuOpen) cerrarMenuZoom();
+  });
 
   vp.addEventListener("click", e => {
+    if (z.menuOpen) {
+      cerrarMenuZoom();
+      return;
+    }
     if (z.justDragged) {
       z.justDragged = false;
       return;
@@ -1215,6 +1260,7 @@ function iniciarEventosZoomUniversal() {
 
   vp.addEventListener("wheel", e => {
     e.preventDefault();
+    if (z.menuOpen) cerrarMenuZoom();
     const factor = e.deltaY < 0 ? 1.18 : 0.85;
     z.scale = Math.max(1, Math.min(5, z.scale * factor));
     aplicarTransformZoom();
@@ -1222,6 +1268,7 @@ function iniciarEventosZoomUniversal() {
 
   img.addEventListener("dblclick", e => {
     e.stopPropagation();
+    if (z.menuOpen) { cerrarMenuZoom(); return; }
     if (z.scale > 1.2) resetZoomView();
     else { z.scale = 2.5; aplicarTransformZoom(); }
   });
@@ -1230,6 +1277,7 @@ function iniciarEventosZoomUniversal() {
     if (z.scale <= 1) return;
     e.preventDefault();
     e.stopPropagation();
+    if (z.menuOpen) cerrarMenuZoom();
     z.dragging = true;
     z.movedDuringDrag = false;
     z.panStartX = e.clientX;
@@ -1261,6 +1309,13 @@ function iniciarEventosZoomUniversal() {
   });
 
   vp.addEventListener("touchstart", e => {
+    if (e.target && e.target.closest && e.target.closest("#zoomDotsBtn, #zoomDotsMenu")) return;
+    if (z.menuOpen) {
+      cerrarMenuZoom();
+      z.justDragged = true;
+      setTimeout(() => { z.justDragged = false; }, 160);
+      return;
+    }
     if (e.touches.length === 2) {
       e.preventDefault();
       z.pinchStartDist = dist2(e.touches[0], e.touches[1]);
@@ -1313,7 +1368,7 @@ function iniciarEventosZoomUniversal() {
     } else if (z.justDragged && e.touches.length === 0) {
       setTimeout(() => { z.justDragged = false; }, 160);
     }
-    if (e.touches.length === 0 && e.changedTouches.length === 1 && z.scale === 1) {
+    if (e.touches.length === 0 && e.changedTouches.length === 1 && z.scale === 1 && !z.menuOpen) {
       const dx = e.changedTouches[0].clientX - z.swipeStartX;
       if (Math.abs(dx) > 52) navegarZoom(dx < 0 ? 1 : -1);
     }
@@ -1330,21 +1385,72 @@ function abrirZoomLista(lista, idxInicial = 0) {
 }
 
 function abrirZoomSimple(src, caption = "") {
-  abrirZoomLista([{ src, caption }], 0);
+  abrirZoomLista([{ src, caption, actions: [] }], 0);
+}
+
+function actualizarListaZoom(nuevaLista, nuevoIdx) {
+  const zm = document.getElementById("zoomModal");
+  if (!zm || zm.style.display !== "flex") return;
+  if (!Array.isArray(nuevaLista) || nuevaLista.length === 0) {
+    cerrarZoom();
+    return;
+  }
+  FTTH_STATE.zoom.lista = nuevaLista;
+  FTTH_STATE.zoom.idx = Math.max(0, Math.min(nuevaLista.length - 1, Number(nuevoIdx) || 0));
+  renderZoomActual();
 }
 
 function renderZoomActual() {
   const z = FTTH_STATE.zoom;
   const item = z.lista[z.idx];
   if (!item) return;
+  cerrarMenuZoom();
   resetZoomView();
   document.getElementById("zoomImg").src = item.src;
+
   const cap = document.getElementById("zoomCaption");
   const textoCap = item.caption ? (z.lista.length > 1 ? `${item.caption} (${z.idx + 1}/${z.lista.length})` : item.caption) : "";
-  cap.textContent = textoCap;
-  cap.style.display = textoCap ? "block" : "none";
-  document.getElementById("zoomPrevBtn").style.display = z.lista.length > 1 ? "flex" : "none";
-  document.getElementById("zoomNextBtn").style.display = z.lista.length > 1 ? "flex" : "none";
+  if (cap) {
+    cap.textContent = textoCap;
+    cap.style.display = textoCap ? "block" : "none";
+  }
+
+  const prevBtn = document.getElementById("zoomPrevBtn");
+  const nextBtn = document.getElementById("zoomNextBtn");
+  if (prevBtn) prevBtn.style.display = z.lista.length > 1 ? "flex" : "none";
+  if (nextBtn) nextBtn.style.display = z.lista.length > 1 ? "flex" : "none";
+
+  // Menú ⋮ contextual dentro del visor en grande
+  const dotsBtn = document.getElementById("zoomDotsBtn");
+  const dotsMenu = document.getElementById("zoomDotsMenu");
+  const actions = typeof item.getActions === "function"
+    ? item.getActions()
+    : (Array.isArray(item.actions) ? item.actions : []);
+
+  if (dotsBtn && dotsMenu) {
+    if (actions.length > 0) {
+      dotsBtn.style.display = "flex";
+      dotsMenu.innerHTML = "";
+      actions.forEach(act => {
+        const div = document.createElement("div");
+        if (act.danger) div.className = "!text-red-400";
+        div.textContent = act.label;
+        div.addEventListener("pointerdown", ev => ev.stopPropagation());
+        div.addEventListener("touchstart", ev => ev.stopPropagation(), { passive: true });
+        div.addEventListener("click", ev => {
+          ev.stopPropagation();
+          cerrarMenuZoom();
+          if (act.closeZoomFirst) cerrarZoom();
+          if (typeof act.onClick === "function") act.onClick(item, z.idx);
+        });
+        dotsMenu.appendChild(div);
+      });
+    } else {
+      dotsBtn.style.display = "none";
+      dotsMenu.style.display = "none";
+      dotsMenu.innerHTML = "";
+    }
+  }
 }
 
 function navegarZoom(dir) {
@@ -1355,6 +1461,7 @@ function navegarZoom(dir) {
 }
 
 function cerrarZoom() {
+  cerrarMenuZoom();
   document.getElementById("zoomModal").style.display = "none";
   document.getElementById("zoomImg").src = "";
   resetZoomView();
@@ -1363,8 +1470,10 @@ function cerrarZoom() {
 document.addEventListener("keydown", e => {
   const zm = document.getElementById("zoomModal");
   if (zm && zm.style.display === "flex") {
-    if (e.key === "Escape") cerrarZoom();
-    else if (e.key === "ArrowLeft") navegarZoom(-1);
+    if (e.key === "Escape") {
+      if (FTTH_STATE.zoom.menuOpen) cerrarMenuZoom();
+      else cerrarZoom();
+    } else if (e.key === "ArrowLeft") navegarZoom(-1);
     else if (e.key === "ArrowRight") navegarZoom(1);
     else if (e.key === "+" || e.key === "=") { FTTH_STATE.zoom.scale *= 1.25; aplicarTransformZoom(); }
     else if (e.key === "-") { FTTH_STATE.zoom.scale *= 0.8; aplicarTransformZoom(); }
@@ -1387,6 +1496,10 @@ window.addEventListener("popstate", () => {
 
 window.handleAndroidBack = function (desdePopstate) {
   if (document.getElementById("zoomModal")?.style.display === "flex") {
+    if (FTTH_STATE.zoom.menuOpen) {
+      cerrarMenuZoom();
+      return "HANDLED";
+    }
     cerrarZoom();
     return "HANDLED";
   }
