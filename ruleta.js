@@ -1,8 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.3 — RULETA.JS
-// Ruleta cilíndrica 3D fluida: PC rueda ±1, arrastre con setPointerCapture
-// (no cierra al soltar fuera), toque central para teclado directo,
-// CTO 01-99 / 100-999 y flush seguro al cerrar exteriormente
+// FTTH STUDIO PRO v4.5 — RULETA.JS
+// Ruleta cilíndrica 3D con física de inercia (frenado al toque, commit solo
+// al detenerse), rueda ±1 en PC, setPointerCapture y teclado inline central
 // ============================================================================
 
 window.__ftthWheelJustInteracted = false;
@@ -10,6 +9,7 @@ window.__ftthWheelJustInteracted = false;
 (function () {
   const ITEM_H = 38; // Altura de cada fila (viewport = 3 * 38 = 114px)
   let _pendingFlushFn = null;
+  let _activeStopInertiaFns = new Set();
 
   function marcarInteraccionRuleta(ms = 240) {
     window.__ftthWheelJustInteracted = true;
@@ -47,7 +47,6 @@ window.__ftthWheelJustInteracted = false;
         return { v: String(n), l: String(n).padStart(2, "0") };
       });
     }
-    // col3: 01..99 en 2 dígitos; CTO añade 100..999 en 3 dígitos
     const max = tipo === "CTO" ? 999 : 99;
     return Array.from({ length: max }, (_, i) => {
       const n = i + 1;
@@ -95,7 +94,7 @@ window.__ftthWheelJustInteracted = false;
             </div>
           </div>
         </div>
-        <div class="wheel-hint">Desliza, usa la rueda/▲▼ o toca el número central para escribirlo</div>
+        <div class="wheel-hint">Desliza, usa la rueda o toca el centro para escribir</div>
       </div>
     `;
   }
@@ -129,7 +128,6 @@ window.__ftthWheelJustInteracted = false;
       if (e.key === "Enter") { e.preventDefault(); cerrar(true, true); }
       else if (e.key === "Escape") { e.preventDefault(); cerrar(false, true); }
     });
-    // Si pierde foco por pulsar fuera de la ruleta, guarda el valor sin impedir el cierre exterior
     inp.addEventListener("blur", () => cerrar(true, false));
 
     vpEl.appendChild(inp);
@@ -138,6 +136,13 @@ window.__ftthWheelJustInteracted = false;
   }
 
   function flush() {
+    // Detiene y confirma cualquier inercia activa antes de cerrar
+    const fns = Array.from(_activeStopInertiaFns);
+    _activeStopInertiaFns.clear();
+    fns.forEach(fn => {
+      try { fn(true); } catch (_) {}
+    });
+
     if (typeof _pendingFlushFn === "function") {
       const fn = _pendingFlushFn;
       _pendingFlushFn = null;
@@ -146,7 +151,6 @@ window.__ftthWheelJustInteracted = false;
   }
 
   function mount(cfg) {
-    // cfg: { prefixId, state: { tipo, numNodo, numCaja, prefijoRA }, onCommit(nextState, changedCol) }
     const { prefixId, state, onCommit } = cfg;
     const drawer = document.getElementById(`${prefixId}_drawer`);
     if (!drawer) return;
@@ -204,32 +208,108 @@ window.__ftthWheelJustInteracted = false;
       if (idxInit < 0) idxInit = 0;
 
       const col = cols[colKey] || { key: colKey, bound: false };
+      if (col.detenerInercia) col.detenerInercia(false);
+
       col.items = items;
       col.nodes = nodes;
       col.idx = idxInit;
+      col.currentY = (1 - idxInit) * ITEM_H;
       col.lastStyledIdx = null;
       col.vp = vp;
       col.track = track;
       col.shell = shell;
+      col.rafId = null;
       cols[colKey] = col;
 
-      const setTranslate = (yPx, animado) => {
-        track.style.transition = animado ? "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+      const setTranslate = (yPx, animado, durMs = 175) => {
+        col.currentY = yPx;
+        track.style.transition = animado ? `transform ${durMs}ms cubic-bezier(0.22, 1, 0.36, 1)` : "none";
         track.style.transform = `translate3d(0, ${yPx}px, 0)`;
       };
 
-      col.irAIndice = (nuevoIdx, animado, dispararCommit) => {
+      col.irAIndice = (nuevoIdx, animado, dispararCommit, durMs = 175) => {
         const maxI = col.items.length - 1;
         const clamped = Math.max(0, Math.min(maxI, nuevoIdx));
         col.idx = clamped;
         const yPx = (1 - clamped) * ITEM_H;
-        setTranslate(yPx, animado);
+        setTranslate(yPx, animado, durMs);
         actualizarEstilosVecinos(col, clamped);
 
         if (dispararCommit) {
           const val = col.items[clamped].v;
           aplicarYNotificar(colKey, val);
         }
+      };
+
+      col.detenerInercia = (encajarYConfirmar) => {
+        if (col.rafId !== null) {
+          cancelAnimationFrame(col.rafId);
+          col.rafId = null;
+        }
+        _activeStopInertiaFns.delete(col._stopWrapper);
+        if (encajarYConfirmar) {
+          const idxActual = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - col.currentY / ITEM_H)));
+          col.irAIndice(idxActual, false, true);
+        }
+      };
+
+      col._stopWrapper = (confirmar) => col.detenerInercia(confirmar);
+
+      col.lanzarInercia = (velPxPorMs) => {
+        col.detenerInercia(false);
+        const maxI = col.items.length - 1;
+        const minY = (1 - maxI) * ITEM_H;
+        const maxY = ITEM_H;
+
+        // Calibración: muy corta en Tipo (4 ítems), más suelta en Nodo (99) y Nº (999)
+        const esTipo = colKey === "tipo";
+        const esLarga = col.items.length > 100;
+        const friccion = esTipo ? 0.80 : (esLarga ? 0.945 : 0.925);
+        const maxVel = esTipo ? 0.95 : (esLarga ? 4.4 : 3.2);
+        const umbralParada = esTipo ? 0.08 : 0.045;
+
+        let vel = Math.max(-maxVel, Math.min(maxVel, velPxPorMs));
+        let lastTs = performance.now();
+        track.style.transition = "none";
+
+        _activeStopInertiaFns.add(col._stopWrapper);
+
+        const paso = (now) => {
+          const dt = Math.min(34, Math.max(4, now - lastTs));
+          lastTs = now;
+
+          let nextY = col.currentY + vel * dt;
+
+          // Tope suave en extremos
+          if (nextY > maxY) {
+            nextY = maxY;
+            vel = 0;
+          } else if (nextY < minY) {
+            nextY = minY;
+            vel = 0;
+          }
+
+          col.currentY = nextY;
+          track.style.transform = `translate3d(0, ${nextY}px, 0)`;
+
+          const liveIdx = Math.max(0, Math.min(maxI, Math.round(1 - nextY / ITEM_H)));
+          if (liveIdx !== col.lastStyledIdx) {
+            actualizarEstilosVecinos(col, liveIdx);
+          }
+
+          vel *= Math.pow(friccion, dt / 16.67);
+
+          if (Math.abs(vel) > umbralParada) {
+            col.rafId = requestAnimationFrame(paso);
+          } else {
+            col.rafId = null;
+            _activeStopInertiaFns.delete(col._stopWrapper);
+            const finalIdx = Math.max(0, Math.min(maxI, Math.round(1 - col.currentY / ITEM_H)));
+            col.irAIndice(finalIdx, true, true, 150);
+          }
+        };
+
+        col.rafId = requestAnimationFrame(paso);
       };
 
       col.irAIndice(idxInit, false, false);
@@ -239,7 +319,10 @@ window.__ftthWheelJustInteracted = false;
 
       // 1) Flechas ▲ / ▼
       shell.querySelectorAll(".wheel-arrow-btn").forEach(btn => {
-        btn.addEventListener("pointerdown", e => e.stopPropagation());
+        btn.addEventListener("pointerdown", e => {
+          e.stopPropagation();
+          col.detenerInercia(false);
+        });
         btn.addEventListener("click", e => {
           e.stopPropagation();
           marcarInteraccionRuleta();
@@ -252,16 +335,15 @@ window.__ftthWheelJustInteracted = false;
       shell.addEventListener("wheel", e => {
         e.preventDefault();
         e.stopPropagation();
+        col.detenerInercia(false);
         marcarInteraccionRuleta(180);
         const dir = e.deltaY > 0 ? 1 : -1;
 
         if (colKey !== "tipo") {
-          // Commit inmediato en col2/col3 (no reconstruye el DOM de la ruleta)
           col.irAIndice(col.idx + dir, true, true);
           return;
         }
 
-        // En Tipo, pequeño debounce con flush registrado para permitir girar varios pasos seguidos
         col.irAIndice(col.idx + dir, true, false);
         clearTimeout(tipoWheelTimer);
         const ejecutarTipo = () => {
@@ -274,13 +356,14 @@ window.__ftthWheelJustInteracted = false;
         tipoWheelTimer = setTimeout(ejecutarTipo, 110);
       }, { passive: false });
 
-      // 3) Arrastre universal (ratón y dedo) con setPointerCapture: no cierra al soltar fuera
+      // 3) Arrastre táctil/ratón con inercia física + frenado instantáneo al tocar
       let dragging = false;
       let pointerId = null;
       let startY = 0;
       let startTrackY = 0;
-      let currentTrackY = 0;
       let moved = false;
+      let estabaEnInerciaAlTocar = false;
+      let muestras = []; // [{ y, t }]
 
       vp.addEventListener("pointerdown", e => {
         if (e.target.closest(".wheel-inline-input")) return;
@@ -289,12 +372,20 @@ window.__ftthWheelJustInteracted = false;
         e.stopPropagation();
         marcarInteraccionRuleta();
 
+        // Si estaba girando por inercia, frena al instante justo donde está bajo el dedo
+        estabaEnInerciaAlTocar = col.rafId !== null;
+        if (estabaEnInerciaAlTocar) {
+          col.detenerInercia(false);
+        }
+
         dragging = true;
         moved = false;
         pointerId = e.pointerId;
         startY = e.clientY;
-        startTrackY = (1 - col.idx) * ITEM_H;
-        currentTrackY = startTrackY;
+        startTrackY = estabaEnInerciaAlTocar ? col.currentY : (1 - col.idx) * ITEM_H;
+        col.currentY = startTrackY;
+        muestras = [{ y: e.clientY, t: performance.now() }];
+
         try { vp.setPointerCapture(pointerId); } catch (_) {}
         vp.classList.add("dragging");
         track.style.transition = "none";
@@ -306,12 +397,19 @@ window.__ftthWheelJustInteracted = false;
         const dy = e.clientY - startY;
         if (Math.abs(dy) > 4) moved = true;
 
+        const now = performance.now();
+        muestras.push({ y: e.clientY, t: now });
+        while (muestras.length > 2 && now - muestras[0].t > 100) {
+          muestras.shift();
+        }
+
         const minY = (1 - (col.items.length - 1)) * ITEM_H - 18;
         const maxY = ITEM_H + 18;
-        currentTrackY = Math.max(minY, Math.min(maxY, startTrackY + dy));
-        track.style.transform = `translate3d(0, ${currentTrackY}px, 0)`;
+        const nextY = Math.max(minY, Math.min(maxY, startTrackY + dy));
+        col.currentY = nextY;
+        track.style.transform = `translate3d(0, ${nextY}px, 0)`;
 
-        const liveIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - currentTrackY / ITEM_H)));
+        const liveIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - nextY / ITEM_H)));
         if (liveIdx !== col.lastStyledIdx) {
           actualizarEstilosVecinos(col, liveIdx);
         }
@@ -326,24 +424,51 @@ window.__ftthWheelJustInteracted = false;
         marcarInteraccionRuleta();
 
         if (moved) {
-          const finalIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - currentTrackY / ITEM_H)));
-          col.irAIndice(finalIdx, true, true);
-        } else {
-          const rect = vp.getBoundingClientRect();
-          const relY = e.clientY - rect.top;
-          if (relY < ITEM_H) {
-            col.irAIndice(col.idx - 1, true, true);
-          } else if (relY > ITEM_H * 2) {
-            col.irAIndice(col.idx + 1, true, true);
-          } else {
-            const esNumerica = colKey === "col3" || (colKey === "col2" && state.tipo !== "EMPALME_RA");
-            if (esNumerica) {
-              const maxNum = colKey === "col3" && state.tipo === "CTO" ? 999 : 99;
-              const valAct = Number(col.items[col.idx].v) || 1;
-              abrirTecladoInline(vp, valAct, 1, maxNum, nuevoNum => {
-                col.irAIndice(nuevoNum - 1, true, true);
-              });
+          // Calcular velocidad en los últimos ~90 ms
+          const now = performance.now();
+          let vel = 0;
+          if (muestras.length >= 2) {
+            const ult = muestras[muestras.length - 1];
+            const ref = muestras[0];
+            const dt = ult.t - ref.t;
+            // Si dejó el dedo quieto >70 ms antes de soltar, no lanzar inercia
+            if (dt > 8 && (now - ult.t) < 70) {
+              vel = (ult.y - ref.y) / dt;
             }
+          }
+
+          const umbralLanzamiento = colKey === "tipo" ? 0.35 : 0.16;
+          if (Math.abs(vel) >= umbralLanzamiento) {
+            col.lanzarInercia(vel);
+          } else {
+            const finalIdx = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - col.currentY / ITEM_H)));
+            col.irAIndice(finalIdx, true, true);
+          }
+          return;
+        }
+
+        // Si tocó solo para frenar la inercia en seco, encajar ahí y confirmar sin abrir teclado
+        if (estabaEnInerciaAlTocar) {
+          const idxFrenado = Math.max(0, Math.min(col.items.length - 1, Math.round(1 - col.currentY / ITEM_H)));
+          col.irAIndice(idxFrenado, true, true);
+          return;
+        }
+
+        // Toque limpio sin arrastre
+        const rect = vp.getBoundingClientRect();
+        const relY = e.clientY - rect.top;
+        if (relY < ITEM_H) {
+          col.irAIndice(col.idx - 1, true, true);
+        } else if (relY > ITEM_H * 2) {
+          col.irAIndice(col.idx + 1, true, true);
+        } else {
+          const esNumerica = colKey === "col3" || (colKey === "col2" && state.tipo !== "EMPALME_RA");
+          if (esNumerica) {
+            const maxNum = colKey === "col3" && state.tipo === "CTO" ? 999 : 99;
+            const valAct = Number(col.items[col.idx].v) || 1;
+            abrirTecladoInline(vp, valAct, 1, maxNum, nuevoNum => {
+              col.irAIndice(nuevoNum - 1, true, true);
+            });
           }
         }
       };
