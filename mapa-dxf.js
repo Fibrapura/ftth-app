@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.6b — MAPA-DXF.JS
+// FTTH STUDIO PRO v4.7 — MAPA-DXF.JS
 // Marcadores diferenciados (Cuadrado recto N / E, Círculo CTO con F/R/A/P),
-// Compilador .DXF streaming 4 MB (BLOCKS + ENTITIES + INSERT/ATTRIB + 35m)
+// Compilador .DXF streaming 4 MB (BLOCKS + ENTITIES + Registro ampliado + 35m)
 // ============================================================================
 
 let _leafletMap = null;
@@ -570,14 +570,14 @@ function limpiarTextoMtextDxf(raw) {
 }
 
 const CAPAS_IGNORAR_DXF = [
-  "CATASTRO", "CALLE", "CALLEJERO", "PORTAL", "PARCELA", "MANZANA",
-  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "NUMERACION", "LABELS"
+  "CATASTRO", "CALLE", "CALLEJERO", "PARCELA", "MANZANA",
+  "CARRETERA", "VIAL", "TOPO", "CARTO", "NUMERACION", "LABELS"
 ];
 
 function esCapaCartograficaIgnorada(layerName) {
   if (!layerName) return false;
   const up = normTexto(layerName).toUpperCase();
-  if (up.includes("CTO") || up.includes("CAJA") || up.includes("R.D") || /\bRD\b/.test(up)) return false;
+  if (up.includes("CTO") || up.includes("CAJA") || up.includes("R.D") || /\bRD\b/.test(up) || up.includes("REGISTRO") || up.includes("RITI")) return false;
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
@@ -585,9 +585,13 @@ function deducirEmplazamientoDesdeNombre(rawStr, permitirSufijoLetra) {
   if (!rawStr) return "";
   const up = normTexto(rawStr).toUpperCase();
 
-  // 1) Palabras completas o abreviaturas claras
+  // 1) Palabras completas o abreviaturas claras (ampliado para Registro: R)
   if (up.includes("FACHADA") || up.includes("FACHA") || /\bFACH?\b/.test(up) || /\bFA\b/.test(up)) return "F";
-  if (up.includes("REGISTRO") || up.includes("RITI") || up.includes("RITU") || up.includes("INTERIOR") || /\bREG\b/.test(up) || /\bRE\b/.test(up)) return "R";
+  if (
+    up.includes("REGISTRO") || up.includes("RITI") || up.includes("RITU") || up.includes("RITS") ||
+    up.includes("RECINTO") || up.includes("ARMARIO") || up.includes("PEDESTAL") || up.includes("INTERIOR") ||
+    up.includes("CUARTO") || /\bRIT\b/.test(up) || /\bREG\b/.test(up) || /\bRE\b/.test(up) || /\bINT\b/.test(up)
+  ) return "R";
   if (up.includes("ARQUETA") || up.includes("CAMARA") || up.includes("SUBTERR") || /\bARQ\b/.test(up) || /\bAR\b/.test(up)) return "A";
   if (up.includes("POSTE") || up.includes("APOYO") || up.includes("AEREO") || /\bPOST?\b/.test(up) || /\bPO\b/.test(up)) return "P";
 
@@ -617,7 +621,7 @@ function deducirEmplazamientoDesdeTextoSuelto(textoRaw) {
   const t = normTexto(textoRaw).toUpperCase().replace(/[^A-Z]/g, "");
   if (t === "F" || t === "R" || t === "A" || t === "P") return t;
   if (t === "FACHADA" || t === "FACH" || t === "FA") return "F";
-  if (t === "REGISTRO" || t === "REG" || t === "RITI" || t === "RE") return "R";
+  if (t === "REGISTRO" || t === "REG" || t === "RITI" || t === "RITU" || t === "RIT" || t === "RE" || t === "INT" || t === "RECINTO" || t === "ARMARIO") return "R";
   if (t === "ARQUETA" || t === "ARQ" || t === "AR") return "A";
   if (t === "POSTE" || t === "POS" || t === "PO") return "P";
   return "";
@@ -627,7 +631,7 @@ function deducirEmplazamientoJuntoACodigo(lineaRaw) {
   const up = normTexto(lineaRaw).toUpperCase().replace(/\bR\.?\s*[DA]\.?\b/g, " ");
   let m = up.match(/[\(\[]\s*([FRAP])\s*[\)\]]/);
   if (m) return m[1];
-  m = up.match(/\b(FACHADA|REGISTRO|ARQUETA|POSTE)\b/);
+  m = up.match(/\b(FACHADA|REGISTRO|RITI|ARQUETA|POSTE)\b/);
   if (m) return m[1][0];
   m = up.match(/\d{1,2}\s*-\s*\d{1,3}\s+([FRAP])(?:\b|$)/);
   if (m) return m[1];
@@ -753,7 +757,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let seccionActual = "";
   let esperandoNombreSeccion = false;
 
-  // --- Estado SECTION BLOCKS ---
   const blockEmpMap = new Map();
   const blockPendingRefs = new Map();
   let enBloque = false;
@@ -806,7 +809,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
     blockPendingRefs.clear();
   }
 
-  // --- Estado SECTION ENTITIES ---
   let entTipo = "";
   let entLayer = "";
   let entBlockName = "";
@@ -823,7 +825,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let textosFueraRango = 0;
   let muestraCoordFuera = null;
 
-  // Rejilla espacial ~45 m para cruzar hasta 35 m sin penalizar rendimiento
   const ctosArchivo = [];
   const pistasEmpGrid = new Map();
   const insertsSinEmpGrid = new Map();
@@ -1108,7 +1109,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   if (sobrante.trim() !== "") alimentarLinea(sobrante);
   if (seccionActual === "ENTITIES") procesarEntidadActual();
 
-  // Cruce espacial ampliado hasta 35 m
   const bloquesCercaSinEmp = new Set();
 
   if (ctosArchivo.length > 0) {
@@ -1184,10 +1184,10 @@ async function compilarArchivosDxfSeleccionados(event) {
   const porPueblo = {};
   const todosDescartados = [];
   const diagBloquesSinEmp = new Set();
-  const diagCapasCto = new Set();
   let totalValidos = 0;
   let totalCtos = 0;
   let totalConEmp = 0;
+  const conteoEmp = { F: 0, R: 0, A: 0, P: 0 };
   let diagTextos = 0;
   let diagFuera = 0;
   let diagMuestra = null;
@@ -1205,7 +1205,6 @@ async function compilarArchivosDxfSeleccionados(event) {
         diagFuera += resFile.diagnostico.textosFueraRango;
         if (!diagMuestra && resFile.diagnostico.muestraCoordFuera) diagMuestra = resFile.diagnostico.muestraCoordFuera;
         (resFile.diagnostico.bloquesCercaSinEmp || []).forEach(x => diagBloquesSinEmp.add(x));
-        (resFile.diagnostico.ctoLayers || []).forEach(x => diagCapasCto.add(x));
       }
     }
 
@@ -1215,7 +1214,11 @@ async function compilarArchivosDxfSeleccionados(event) {
         totalValidos++;
         if (mapa[c] && mapa[c].tipo === "CTO") {
           totalCtos++;
-          if (mapa[c].emp) totalConEmp++;
+          const e = mapa[c].emp;
+          if (e && conteoEmp[e] !== undefined) {
+            totalConEmp++;
+            conteoEmp[e]++;
+          }
         }
       });
     });
@@ -1268,7 +1271,9 @@ async function compilarArchivosDxfSeleccionados(event) {
 
     await cargarDiccionarioGpsDesdeServidor(true);
     estadoEl.style.color = "#34d399";
-    const sufEmp = totalCtos > 0 ? ` (${totalConEmp}/${totalCtos} CTOs con F/R/A/P)` : "";
+    const sufEmp = totalCtos > 0
+      ? ` (${totalConEmp}/${totalCtos} CTOs · F:${conteoEmp.F} R:${conteoEmp.R} A:${conteoEmp.A} P:${conteoEmp.P})`
+      : "";
     estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos${sufEmp} en: ${Object.keys(porPueblo).sort().join(", ")}.`;
     mostrarToast(`Planos actualizados (${plural(res.totalGuardados, "punto", "puntos")})`);
   } catch (err) {
