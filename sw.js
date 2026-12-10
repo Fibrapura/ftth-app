@@ -1,14 +1,14 @@
-const CACHE_NAME = "ftth-studio-v44";
-const CDN_CACHE = "ftth-studio-cdn-v44";
+const CACHE_NAME = "ftth-studio-v45";
+const CDN_CACHE = "ftth-studio-cdn-v45";
 
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=4.4",
-  "./core.js?v=4.4",
-  "./ruleta.js?v=4.4",
-  "./mapa-dxf.js?v=4.4",
-  "./app.js?v=4.4",
+  "./styles.css?v=4.5",
+  "./core.js?v=4.5",
+  "./ruleta.js?v=4.5",
+  "./mapa-dxf.js?v=4.5",
+  "./app.js?v=4.5",
   "./manifest.json",
   "./icon.svg"
 ];
