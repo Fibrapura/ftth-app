@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.5 — CORE.JS
+// FTTH STUDIO PRO v4.7 — CORE.JS
 // Red (/exec), GPS compacto doble nivel, EXIF binario 256 KB, Parser flexible,
-// plurales reales, Emplazamiento F/R/A/P, Zoom con menú ⋮ y Atrás real
+// compresión doble en 1 sola pasada, Zoom con menú ⋮ y Atrás real
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -246,7 +246,7 @@ function construirCodigoElemento(tipo, numNodo, numCaja, prefijoRA) {
   return `${n}-${cStr}`;
 }
 
-// ==================== CATÁLOGO OFICIAL DE PUEBLOS (CERRADO, SIN "OTROS") ====================
+// ==================== CATÁLOGO OFICIAL DE PUEBLOS ====================
 function esPuebloOficial(nombre) {
   if (!nombre) return false;
   const clave = normTexto(nombre).replace(/\s+/g, "");
@@ -902,6 +902,54 @@ async function decodificarImagen(fileOrBlob) {
   });
 }
 
+// Decodifica 1 sola vez y genera la copia de subida (1280px) + la de OCR (720px) + dHash + blurScore
+async function comprimirImagenDoble(fileOrBlob) {
+  const dec = await decodificarImagen(fileOrBlob);
+  try {
+    const srcW = dec.width;
+    const srcH = dec.height;
+    const maxSrc = Math.max(srcW, srcH) || 1;
+
+    // 1) Copia Drive (1280px)
+    const rDrive = Math.min(1, 1280 / maxSrc);
+    const wD = Math.max(1, Math.round(srcW * rDrive));
+    const hD = Math.max(1, Math.round(srcH * rDrive));
+    const cDrive = document.createElement("canvas");
+    cDrive.width = wD;
+    cDrive.height = hD;
+    const ctxD = cDrive.getContext("2d");
+    ctxD.drawImage(dec.source, 0, 0, wD, hD);
+
+    // 2) Análisis nitidez y huella visual sobre la copia ya escalada (mucho más rápido)
+    const analisis = analizarNitidezYHuellaCanvas(cDrive, wD, hD);
+
+    // 3) Copia OCR (720px) con ligero contraste desde cDrive
+    const rOcr = Math.min(1, 720 / Math.max(wD, hD));
+    const wO = Math.max(1, Math.round(wD * rOcr));
+    const hO = Math.max(1, Math.round(hD * rOcr));
+    const cOcr = document.createElement("canvas");
+    cOcr.width = wO;
+    cOcr.height = hO;
+    const ctxO = cOcr.getContext("2d");
+    ctxO.filter = "contrast(1.14) saturate(1.05)";
+    ctxO.drawImage(cDrive, 0, 0, wO, hO);
+    const ocrBase64 = cOcr.toDataURL("image/jpeg", 0.68).split(",")[1] || "";
+
+    const blob = await new Promise(res => cDrive.toBlob(b => res(b), "image/jpeg", 0.72));
+
+    return {
+      blob,
+      ocrBase64,
+      blurScore: analisis.blurScore,
+      dHash: analisis.dHash,
+      width: wD,
+      height: hD
+    };
+  } finally {
+    dec.cleanup();
+  }
+}
+
 async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejorarContraste = false) {
   const dec = await decodificarImagen(fileOrBlob);
   try {
@@ -918,7 +966,7 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
     if (mejorarContraste) ctx.filter = "contrast(1.16) saturate(1.06)";
     ctx.drawImage(dec.source, 0, 0, w, h);
 
-    const analisis = mejorarContraste ? { blurScore: 999, dHash: "" } : analizarNitidezYHuellaCanvas(dec.source, dec.width, dec.height);
+    const analisis = mejorarContraste ? { blurScore: 999, dHash: "" } : analizarNitidezYHuellaCanvas(canvas, w, h);
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64 = dataUrl.split(",")[1];
     const blob = await new Promise(res => canvas.toBlob(b => res(b), "image/jpeg", quality));
@@ -1420,7 +1468,6 @@ function renderZoomActual() {
   if (prevBtn) prevBtn.style.display = z.lista.length > 1 ? "flex" : "none";
   if (nextBtn) nextBtn.style.display = z.lista.length > 1 ? "flex" : "none";
 
-  // Menú ⋮ contextual dentro del visor en grande
   const dotsBtn = document.getElementById("zoomDotsBtn");
   const dotsMenu = document.getElementById("zoomDotsMenu");
   const actions = typeof item.getActions === "function"
@@ -1481,7 +1528,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
-// ==================== NAVEGACIÓN ATRÁS REAL (APK ANDROID + NAVEGADOR PC) ====================
+// ==================== NAVEGACIÓN ATRÁS REAL ====================
 function registrarPasoHistorialNavegador() {
   try {
     if (window.history && typeof window.history.pushState === "function") {
