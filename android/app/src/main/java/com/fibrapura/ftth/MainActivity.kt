@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Base64
 import android.util.LruCache
 import android.util.Size
@@ -51,12 +52,15 @@ import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -68,6 +72,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
     private var pendingActionAfterPerm: (() -> Unit)? = null
+
+    @Volatile
+    private var loadedPhotosRefs: List<LoadedPhotoRef> = emptyList()
+
+    @Volatile
+    private var pendingNotificationTargetJson: String? = null
 
     private val ocrExecutor = Executors.newSingleThreadExecutor()
     private val textRecognizer by lazy {
@@ -89,6 +99,14 @@ class MainActivity : AppCompatActivity() {
         val name: String,
         val dateMs: Long,
         val bucket: String
+    )
+
+    data class LoadedPhotoRef(
+        val mediaId: Long,
+        val fileNameNorm: String,
+        val dateMs: Long,
+        val label: String,
+        val inTarget: Boolean
     )
 
     private val permLauncher = registerForActivityResult(
@@ -162,6 +180,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun setLoadedPhotosContext(contextJson: String) {
+            try {
+                val obj = JSONObject(contextJson)
+                val arr: JSONArray = obj.optJSONArray("items") ?: JSONArray()
+                val lista = ArrayList<LoadedPhotoRef>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val it = arr.optJSONObject(i) ?: continue
+                    lista.add(
+                        LoadedPhotoRef(
+                            mediaId = it.optLong("mediaId", 0L),
+                            fileNameNorm = normalizarNombreArchivo(it.optString("fileName", "")),
+                            dateMs = it.optLong("dateMs", 0L),
+                            label = it.optString("label", "").trim(),
+                            inTarget = it.optBoolean("inTarget", false)
+                        )
+                    )
+                }
+                loadedPhotosRefs = lista
+            } catch (_: Exception) {
+                loadedPhotosRefs = emptyList()
+            }
+        }
+
+        @JavascriptInterface
         fun openGallerySingle(vista: String) {
             runOnUiThread {
                 conPermisos(permisosGaleria()) {
@@ -183,6 +225,72 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun getUploadQueueState(): String {
             return UploadForegroundService.getQueueStateJson(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun consumePendingNotificationTarget(): String {
+            val tmp = pendingNotificationTargetJson ?: ""
+            pendingNotificationTargetJson = null
+            return tmp
+        }
+    }
+
+    private fun normalizarNombreArchivo(raw: String): String {
+        if (raw.isBlank()) return ""
+        val sinPref = raw.replace(Regex("^ftth_mid_\\d+__"), "")
+        val nfd = Normalizer.normalize(sinPref.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return nfd
+            .replace(Regex("[\\p{InCombiningDiacriticalMarks}]"), "")
+            .replace(Regex("[^a-z0-9.]"), "")
+    }
+
+    private fun buscarFotoYaCargada(item: PhotoItem, refs: List<LoadedPhotoRef>): LoadedPhotoRef? {
+        if (refs.isEmpty()) return null
+        // 1) Cruce exacto por MediaStore ID
+        for (r in refs) {
+            if (r.mediaId > 0L && r.mediaId == item.id) return r
+        }
+        // 2) Cruce por nombre normalizado + fecha cercana
+        val itemNorm = normalizarNombreArchivo(item.name)
+        if (itemNorm.isEmpty()) return null
+        for (r in refs) {
+            if (r.fileNameNorm.isNotEmpty() && r.fileNameNorm == itemNorm) {
+                if (r.dateMs <= 0L || item.dateMs <= 0L || abs(r.dateMs - item.dateMs) <= 6000L) {
+                    return r
+                }
+            }
+        }
+        return null
+    }
+
+    private fun procesarIntentNotificacion(intent: Intent?) {
+        if (intent == null) return
+        val pueblo = intent.getStringExtra(UploadForegroundService.EXTRA_NOTIF_PUEBLO)?.trim()
+        val codigo = intent.getStringExtra(UploadForegroundService.EXTRA_NOTIF_CODIGO)?.trim()
+        val tipo = intent.getStringExtra(UploadForegroundService.EXTRA_NOTIF_TIPO)?.trim() ?: ""
+
+        if (pueblo.isNullOrEmpty() || codigo.isNullOrEmpty()) return
+
+        intent.removeExtra(UploadForegroundService.EXTRA_NOTIF_PUEBLO)
+        intent.removeExtra(UploadForegroundService.EXTRA_NOTIF_CODIGO)
+        intent.removeExtra(UploadForegroundService.EXTRA_NOTIF_TIPO)
+
+        val jsonStr = JSONObject().apply {
+            put("pueblo", pueblo)
+            put("codigo", codigo)
+            put("tipo", tipo)
+        }.toString()
+
+        if (webViewReady) {
+            val safe = JSONObject.quote(jsonStr)
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.abrirElementoDesdeNotificacion && window.abrirElementoDesdeNotificacion($safe);",
+                    null
+                )
+            }
+        } else {
+            pendingNotificationTargetJson = jsonStr
         }
     }
 
@@ -275,6 +383,15 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 webViewReady = true
                 activarListenerYSincronizarSubidas()
+                val notif = pendingNotificationTargetJson
+                if (!notif.isNullOrEmpty()) {
+                    pendingNotificationTargetJson = null
+                    val safe = JSONObject.quote(notif)
+                    webView.evaluateJavascript(
+                        "window.abrirElementoDesdeNotificacion && window.abrirElementoDesdeNotificacion($safe);",
+                        null
+                    )
+                }
             }
         }
 
@@ -324,8 +441,15 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        procesarIntentNotificacion(intent)
         solicitarPermisosIniciales()
         webView.loadUrl(APP_URL)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        procesarIntentNotificacion(intent)
     }
 
     override fun onResume() {
@@ -334,7 +458,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        // Desconectamos listener en segundo plano para que las completadas queden en búfer seguro
         UploadForegroundService.setListener(null)
         super.onPause()
     }
@@ -481,7 +604,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val exif = ExifInterface(tmpFile.absolutePath)
                 val ll = exif.latLong
-                if (ll != null && ll.size == 2 && (Math.abs(ll[0]) > 0.01 || Math.abs(ll[1]) > 0.01)) {
+                if (ll != null && ll.size == 2 && (abs(ll[0]) > 0.01 || abs(ll[1]) > 0.01)) {
                     lat = ll[0]
                     lng = ll[1]
                 }
@@ -526,6 +649,7 @@ class MainActivity : AppCompatActivity() {
                 put("fileName", item.name)
                 put("vista", vista)
                 put("dateMs", dateMs)
+                put("mediaId", item.id)
                 if (lat != null && lng != null) {
                     put("lat", lat)
                     put("lng", lng)
@@ -538,10 +662,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== GALERÍA NATIVA OSCURA PAGINADA CON GPS INTACTO ====================
+    private data class CellHolder(
+        val img: ImageView,
+        val selOverlay: View,
+        val selBadge: TextView,
+        val loadedDim: View,
+        val loadedBadge: TextView
+    )
+
+    // ==================== GALERÍA NATIVA CON MARCAS DE FOTOS YA CARGADAS ====================
     private fun abrirGaleriaNativaGps(isMultiple: Boolean, vistaDirecta: String?) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var resuelto = false
+        val snapshotLoadedRefs = loadedPhotosRefs
 
         val bgExecutor = Executors.newFixedThreadPool(4)
         val thumbCache = object : LruCache<Long, Bitmap>(24 * 1024 * 1024) {
@@ -569,9 +702,9 @@ class MainActivity : AppCompatActivity() {
 
         val titleTv = TextView(this).apply {
             text = when {
-                vistaDirecta != null -> "📸 $vistaDirecta (GPS intacto)"
-                isMultiple -> "📸 Elegir fotos (GPS intacto)"
-                else -> "📸 Elegir 1 foto (GPS intacto)"
+                vistaDirecta != null -> "🖼️ $vistaDirecta"
+                isMultiple -> "🖼️ Elegir fotos"
+                else -> "🖼️ Elegir foto"
             }
             setTextColor(Color.WHITE)
             textSize = 15f
@@ -634,7 +767,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(12), dp(8), dp(10), dp(8))
             }
             val warnTv = TextView(this).apply {
-                text = "⚠️ Acceso parcial a fotos: pueden faltar fotos o GPS."
+                text = "⚠️ Acceso parcial a fotos"
                 setTextColor(Color.parseColor("#fde68a"))
                 textSize = 11.5f
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -686,7 +819,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(grid)
 
         val btnMas = Button(this).apply {
-            text = "⬇️ Cargar más fotos"
+            text = "⬇️ Cargar más"
             textSize = 12.5f
             isAllCaps = false
             setTextColor(Color.parseColor("#7dd3fc"))
@@ -703,7 +836,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(btnMas)
 
         val btnConfirm = Button(this).apply {
-            text = "Selecciona una o más fotos"
+            text = "Selecciona fotos"
             textSize = 14f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
@@ -725,15 +858,19 @@ class MainActivity : AppCompatActivity() {
             val n = seleccionadas.size
             btnConfirm.isEnabled = n > 0
             btnConfirm.alpha = if (n > 0) 1f else 0.45f
-            btnConfirm.text = if (n > 0) "✅ Añadir $n foto(s) con GPS" else "Selecciona una o más fotos"
+            btnConfirm.text = if (n > 0) {
+                "✅ Añadir $n ${if (n == 1) "foto" else "fotos"}"
+            } else {
+                "Selecciona fotos"
+            }
         }
 
         fun entregarSeleccionadas(lista: List<PhotoItem>) {
             if (resuelto) return
             resuelto = true
             btnConfirm.isEnabled = false
-            btnConfirm.text = "Leyendo GPS original..."
-            titleTv.text = "Preparando ${lista.size} foto(s)..."
+            btnConfirm.text = "Preparando..."
+            titleTv.text = "Preparando ${lista.size} ${if (lista.size == 1) "foto" else "fotos"}..."
 
             bgExecutor.execute {
                 limpiarCacheAntigua()
@@ -756,8 +893,9 @@ class MainActivity : AppCompatActivity() {
                     try {
                         val input = abrirStreamOriginal(item.id)
                         if (input != null) {
-                            val ext = if (item.name.lowercase().endsWith(".png")) ".png" else ".jpg"
-                            val outFile = File(cacheDir, "ftth_orig_${item.id}_${System.currentTimeMillis()}$ext")
+                            val cleanBase = item.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            val safeName = if (cleanBase.contains('.')) cleanBase else "$cleanBase.jpg"
+                            val outFile = File(cacheDir, "ftth_mid_${item.id}__$safeName")
                             input.use { ins -> outFile.outputStream().use { outs -> ins.copyTo(outs) } }
                             if (item.dateMs > 0L) outFile.setLastModified(item.dateMs)
                             val fpUri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", outFile)
@@ -781,24 +919,22 @@ class MainActivity : AppCompatActivity() {
 
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                 val frame: FrameLayout
-                val img: ImageView
-                val overlay: View
-                val badge: TextView
+                val h: CellHolder
 
                 if (convertView == null) {
                     frame = FrameLayout(this@MainActivity).apply {
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, cellSize)
                         setBackgroundColor(Color.parseColor("#18181d"))
                     }
-                    img = ImageView(this@MainActivity).apply {
+                    val img = ImageView(this@MainActivity).apply {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     }
-                    overlay = View(this@MainActivity).apply {
+                    val selOverlay = View(this@MainActivity).apply {
                         setBackgroundColor(Color.parseColor("#5538bdf8"))
                         layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     }
-                    badge = TextView(this@MainActivity).apply {
+                    val selBadge = TextView(this@MainActivity).apply {
                         setTextColor(Color.WHITE)
                         textSize = 12f
                         setTypeface(null, Typeface.BOLD)
@@ -812,36 +948,87 @@ class MainActivity : AppCompatActivity() {
                             setMargins(0, dp(6), dp(6), 0)
                         }
                     }
+                    val loadedDim = View(this@MainActivity).apply {
+                        setBackgroundColor(Color.parseColor("#6609090b"))
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    }
+                    val loadedBadge = TextView(this@MainActivity).apply {
+                        setTextColor(Color.WHITE)
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(6), dp(3), dp(6), dp(3))
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                        ).apply {
+                            setMargins(dp(4), 0, dp(4), dp(6))
+                        }
+                    }
+
                     frame.addView(img)
-                    frame.addView(overlay)
-                    frame.addView(badge)
-                    frame.tag = Triple(img, overlay, badge)
+                    frame.addView(selOverlay)
+                    frame.addView(selBadge)
+                    frame.addView(loadedDim)
+                    frame.addView(loadedBadge)
+
+                    h = CellHolder(img, selOverlay, selBadge, loadedDim, loadedBadge)
+                    frame.tag = h
                 } else {
                     frame = convertView as FrameLayout
-                    @Suppress("UNCHECKED_CAST")
-                    val triple = frame.tag as Triple<ImageView, View, TextView>
-                    img = triple.first
-                    overlay = triple.second
-                    badge = triple.third
+                    h = frame.tag as CellHolder
                 }
 
                 val item = fotosVisibles[position]
-                val idxSel = seleccionadas.indexOf(item)
-                if (idxSel >= 0) {
-                    overlay.visibility = View.VISIBLE
-                    badge.visibility = View.VISIBLE
-                    badge.text = (idxSel + 1).toString()
+                val loadedRef = buscarFotoYaCargada(item, snapshotLoadedRefs)
+
+                if (loadedRef != null) {
+                    h.selOverlay.visibility = View.GONE
+                    h.selBadge.visibility = View.GONE
+                    h.loadedDim.visibility = View.VISIBLE
+                    h.loadedBadge.visibility = View.VISIBLE
+
+                    if (loadedRef.inTarget) {
+                        h.loadedBadge.text = "✓ En esta caja"
+                        h.loadedBadge.setTextColor(Color.parseColor("#d1fae5"))
+                        h.loadedBadge.background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#dd047857"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#6ee7b7"))
+                        }
+                    } else {
+                        val tagTxt = if (loadedRef.label.isNotBlank()) "✓ ${loadedRef.label}" else "✓ Cargada"
+                        h.loadedBadge.text = tagTxt
+                        h.loadedBadge.setTextColor(Color.parseColor("#e0f2fe"))
+                        h.loadedBadge.background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#dd18181f"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#38bdf8"))
+                        }
+                    }
                 } else {
-                    overlay.visibility = View.GONE
-                    badge.visibility = View.GONE
+                    h.loadedDim.visibility = View.GONE
+                    h.loadedBadge.visibility = View.GONE
+                    val idxSel = seleccionadas.indexOf(item)
+                    if (idxSel >= 0) {
+                        h.selOverlay.visibility = View.VISIBLE
+                        h.selBadge.visibility = View.VISIBLE
+                        h.selBadge.text = (idxSel + 1).toString()
+                    } else {
+                        h.selOverlay.visibility = View.GONE
+                        h.selBadge.visibility = View.GONE
+                    }
                 }
 
-                img.tag = item.id
+                h.img.tag = item.id
                 val cached = thumbCache.get(item.id)
                 if (cached != null) {
-                    img.setImageBitmap(cached)
+                    h.img.setImageBitmap(cached)
                 } else {
-                    img.setImageBitmap(null)
+                    h.img.setImageBitmap(null)
                     bgExecutor.execute {
                         val bmp = try {
                             val u = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, item.id)
@@ -858,7 +1045,7 @@ class MainActivity : AppCompatActivity() {
                         if (bmp != null) {
                             thumbCache.put(item.id, bmp)
                             runOnUiThread {
-                                if (img.tag == item.id) img.setImageBitmap(bmp)
+                                if (h.img.tag == item.id) h.img.setImageBitmap(bmp)
                             }
                         }
                     }
@@ -956,11 +1143,11 @@ class MainActivity : AppCompatActivity() {
                     btnFiltro.text = if (soloCamara) "Cámara" else "Todas"
                     infoTv.visibility = if (fotosVisibles.isEmpty()) View.VISIBLE else View.GONE
                     if (fotosVisibles.isEmpty()) {
-                        infoTv.text = "Sin fotos en esta vista. Prueba «Todas»."
+                        infoTv.text = "Sin fotos en Cámara. Prueba «Todas»."
                     }
                     btnMas.visibility = if (hayMasFotos) View.VISIBLE else View.GONE
                     btnMas.isEnabled = true
-                    btnMas.text = "⬇️ Cargar más fotos (${fotosVisibles.size} mostradas)"
+                    btnMas.text = "⬇️ Cargar más (${fotosVisibles.size})"
                     adapter.notifyDataSetChanged()
                 }
             }
@@ -969,6 +1156,21 @@ class MainActivity : AppCompatActivity() {
         grid.setOnItemClickListener { _, _, position, _ ->
             if (resuelto || position !in fotosVisibles.indices) return@setOnItemClickListener
             val item = fotosVisibles[position]
+
+            // Bloquear duplicados avisando sin eliminar nada de la caja
+            val yaCargada = buscarFotoYaCargada(item, snapshotLoadedRefs)
+            if (yaCargada != null) {
+                val msg = if (yaCargada.inTarget) {
+                    "Ya está añadida en esta caja"
+                } else if (yaCargada.label.isNotBlank()) {
+                    "Ya está cargada en ${yaCargada.label}"
+                } else {
+                    "Esta foto ya está cargada"
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                return@setOnItemClickListener
+            }
+
             if (!isMultiple) {
                 entregarSeleccionadas(listOf(item))
             } else {
