@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.6 — MAPA-DXF.JS
+// FTTH STUDIO PRO v4.6b — MAPA-DXF.JS
 // Marcadores diferenciados (Cuadrado recto N / E, Círculo CTO con F/R/A/P),
-// Compilador .DXF streaming 4 MB (BLOCKS + ENTITIES + INSERT/ATTRIB + 22m)
+// Compilador .DXF streaming 4 MB (BLOCKS + ENTITIES + INSERT/ATTRIB + 35m)
 // ============================================================================
 
 let _leafletMap = null;
@@ -496,7 +496,7 @@ async function buscarDireccionEnMapa() {
   }
 }
 
-// ==================== COMPILADOR .DXF STREAMING (BLOCKS + ENTITIES + F/R/A/P) ====================
+// ==================== COMPILADOR .DXF STREAMING (BLOCKS + ENTITIES + F/R/A/P 35m) ====================
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
@@ -578,7 +578,6 @@ function esCapaCartograficaIgnorada(layerName) {
   if (!layerName) return false;
   const up = normTexto(layerName).toUpperCase();
   if (up.includes("CTO") || up.includes("CAJA") || up.includes("R.D") || /\bRD\b/.test(up)) return false;
-  if (up.includes("FACHADA")) return true;
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
@@ -587,30 +586,25 @@ function deducirEmplazamientoDesdeNombre(rawStr, permitirSufijoLetra) {
   const up = normTexto(rawStr).toUpperCase();
 
   // 1) Palabras completas o abreviaturas claras
-  if (up.includes("FACHADA") || up.includes("FACHA") || /\bFACH?\b/.test(up)) return "F";
-  if (up.includes("REGISTRO") || up.includes("RITI") || up.includes("RITU") || up.includes("INTERIOR") || /\bREG\b/.test(up)) return "R";
-  if (up.includes("ARQUETA") || up.includes("CAMARA") || up.includes("SUBTERR") || /\bARQ\b/.test(up)) return "A";
-  if (up.includes("POSTE") || up.includes("APOYO") || up.includes("AEREO") || /\bPOST?\b/.test(up)) return "P";
+  if (up.includes("FACHADA") || up.includes("FACHA") || /\bFACH?\b/.test(up) || /\bFA\b/.test(up)) return "F";
+  if (up.includes("REGISTRO") || up.includes("RITI") || up.includes("RITU") || up.includes("INTERIOR") || /\bREG\b/.test(up) || /\bRE\b/.test(up)) return "R";
+  if (up.includes("ARQUETA") || up.includes("CAMARA") || up.includes("SUBTERR") || /\bARQ\b/.test(up) || /\bAR\b/.test(up)) return "A";
+  if (up.includes("POSTE") || up.includes("APOYO") || up.includes("AEREO") || /\bPOST?\b/.test(up) || /\bPO\b/.test(up)) return "P";
 
   if (permitirSufijoLetra) {
-    // Limpiar "R.D." y "R.A." antes de buscar letras sueltas para evitar falsos positivos con la "R"
     const sinRed = up.replace(/\bR\.?\s*[DA]\.?\b/g, " ").trim();
 
-    // Letra entre paréntesis o corchetes: "CTO (F)", "R.D. CTO [P]"
     let m = sinRed.match(/[\(\[]\s*([FRAP])\s*[\)\]]/);
     if (m) return m[1];
 
-    // Letra suelta exactamente (nombre de bloque "F", "R", "A", "P")
     if (/^[FRAP]$/.test(sinRed)) return sinRed;
 
-    // Patrones con CTO/CAJA + capacidad opcional + letra: "CTO_F", "CTO-16-P", "CTO16F", "F_CTO"
     m = sinRed.match(/(?:CTO|CAJA)[_\s-]*\d{0,2}[_\s-]*([FRAP])(?:\b|[_-]|$)/);
     if (m) return m[1];
 
     m = sinRed.match(/(?:^|[_\s-])([FRAP])[_\s-]+(?:CTO|CAJA)\b/);
     if (m) return m[1];
 
-    // Nombre de bloque tipo "SIMB_F", "BLOQUE_P", "CAJA_8_A"
     if (sinRed.includes("CTO") || sinRed.includes("CAJA") || sinRed.includes("SIMB") || sinRed.includes("FTTH")) {
       m = sinRed.match(/(?:^|[_\s-])([FRAP])(?:\b|$)/);
       if (m) return m[1];
@@ -622,10 +616,10 @@ function deducirEmplazamientoDesdeNombre(rawStr, permitirSufijoLetra) {
 function deducirEmplazamientoDesdeTextoSuelto(textoRaw) {
   const t = normTexto(textoRaw).toUpperCase().replace(/[^A-Z]/g, "");
   if (t === "F" || t === "R" || t === "A" || t === "P") return t;
-  if (t === "FACHADA" || t === "FACH") return "F";
-  if (t === "REGISTRO" || t === "REG" || t === "RITI") return "R";
-  if (t === "ARQUETA" || t === "ARQ") return "A";
-  if (t === "POSTE" || t === "POS") return "P";
+  if (t === "FACHADA" || t === "FACH" || t === "FA") return "F";
+  if (t === "REGISTRO" || t === "REG" || t === "RITI" || t === "RE") return "R";
+  if (t === "ARQUETA" || t === "ARQ" || t === "AR") return "A";
+  if (t === "POSTE" || t === "POS" || t === "PO") return "P";
   return "";
 }
 
@@ -759,7 +753,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let seccionActual = "";
   let esperandoNombreSeccion = false;
 
-  // --- Estado SECTION BLOCKS (extrae F/R/A/P dentro de definiciones de bloques AutoCAD) ---
+  // --- Estado SECTION BLOCKS ---
   const blockEmpMap = new Map();
   const blockPendingRefs = new Map();
   let enBloque = false;
@@ -820,7 +814,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let entTextParts = [];
   let x10 = null, y20 = null, x11 = null, y21 = null;
 
-  // Para heredar emplazamiento del INSERT a sus ATTRIB inmediatos
   let activeInsertEmp = "";
   let activeInsertWgs = null;
 
@@ -830,12 +823,12 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let textosFueraRango = 0;
   let muestraCoordFuera = null;
 
-  // Rejilla espacial para cruzar F/R/A/P (radio hasta 22 m)
+  // Rejilla espacial ~45 m para cruzar hasta 35 m sin penalizar rendimiento
   const ctosArchivo = [];
   const pistasEmpGrid = new Map();
   const insertsSinEmpGrid = new Map();
   const ctoLayersVistos = new Set();
-  const CELL = 0.00035; // ~35 m
+  const CELL = 0.00045;
 
   function anadirPistaEmp(lat, lng, emp, prioridad) {
     const cx = Math.floor(lat / CELL);
@@ -847,7 +840,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   }
 
   function anadirMuestraInsertSinEmp(lat, lng, blockName, layerName) {
-    if (insertsSinEmpGrid.size > 4000) return;
+    if (insertsSinEmpGrid.size > 5000) return;
     const cx = Math.floor(lat / CELL);
     const cy = Math.floor(lng / CELL);
     const key = `${cx},${cy}`;
@@ -910,7 +903,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       return;
     }
 
-    // Letra suelta F/R/A/P dentro del símbolo
     const empSuelto = deducirEmplazamientoDesdeTextoSuelto(textoCompleto);
     if (empSuelto) {
       anadirPistaEmp(wgs.lat, wgs.lng, empSuelto, 1);
@@ -921,7 +913,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
     const empInsertPadre = entTipo === "ATTRIB" ? activeInsertEmp : "";
     const trozos = textoCompleto.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
 
-    // ¿Algún otro trozo del mismo MTEXT es la letra F/R/A/P? (ej. "17-37\nF")
     let empEnMismoTexto = "";
     for (let t = 0; t < trozos.length; t++) {
       const eT = deducirEmplazamientoDesdeTextoSuelto(trozos[t]);
@@ -990,7 +981,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       return;
     }
 
-    // 1) Lectura de definiciones en SECTION BLOCKS
     if (seccionActual === "BLOCKS") {
       if (code === "0") {
         const upVal = val.toUpperCase();
@@ -1039,7 +1029,6 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       return;
     }
 
-    // 2) Lectura de entidades en SECTION ENTITIES
     if (seccionActual !== "ENTITIES") return;
 
     if (code === "0") {
@@ -1119,7 +1108,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   if (sobrante.trim() !== "") alimentarLinea(sobrante);
   if (seccionActual === "ENTITIES") procesarEntidadActual();
 
-  // Cruce espacial rápido (radio hasta 22 m para absorber etiquetas desplazadas a la calle)
+  // Cruce espacial ampliado hasta 35 m
   const bloquesCercaSinEmp = new Set();
 
   if (ctosArchivo.length > 0) {
@@ -1139,7 +1128,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
             for (let k = 0; k < lista.length; k++) {
               const p = lista[k];
               const dist = distanciaMetros(cto.lat, cto.lng, p.lat, p.lng);
-              if (dist <= 22 && dist < mejorDist) {
+              if (dist <= 35 && dist < mejorDist) {
                 mejorDist = dist;
                 mejorEmp = p.emp;
               }
@@ -1150,16 +1139,16 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
 
       if (mejorEmp) {
         cto.emp = mejorEmp;
-      } else if (bloquesCercaSinEmp.size < 10) {
+      } else if (bloquesCercaSinEmp.size < 12) {
         for (let dx = -1; dx <= 1; dx++) {
           for (let dy = -1; dy <= 1; dy++) {
             const sinLista = insertsSinEmpGrid.get(`${cx + dx},${cy + dy}`);
             if (!sinLista) continue;
             for (let k = 0; k < sinLista.length; k++) {
               const s = sinLista[k];
-              if (distanciaMetros(cto.lat, cto.lng, s.lat, s.lng) <= 20) {
+              if (distanciaMetros(cto.lat, cto.lng, s.lat, s.lng) <= 30) {
                 bloquesCercaSinEmp.add(`Bloque:"${s.b}" Capa:"${s.l}"`);
-                if (bloquesCercaSinEmp.size >= 10) break;
+                if (bloquesCercaSinEmp.size >= 12) break;
               }
             }
           }
@@ -1238,13 +1227,12 @@ async function compilarArchivosDxfSeleccionados(event) {
         todosDescartados.slice(0, 60).map(d => `<div>• ${escapeHtml(d)}</div>`).join("")
       );
     }
-    if (totalCtos > 0 && totalConEmp === 0) {
-      const muestraB = Array.from(diagBloquesSinEmp).slice(0, 8);
-      const muestraL = Array.from(diagCapasCto).slice(0, 6);
+    if (totalCtos > 0 && totalConEmp < totalCtos && diagBloquesSinEmp.size > 0) {
+      const faltan = totalCtos - totalConEmp;
+      const muestraB = Array.from(diagBloquesSinEmp).slice(0, 10);
       notasDiag.push(
-        `<div class="font-bold text-sky-300 mt-1">ℹ️ 0/${totalCtos} CTOs con F/R/A/P detectado.</div>` +
-        (muestraL.length ? `<div>Capas CTO: ${escapeHtml(muestraL.join(" | "))}</div>` : "") +
-        (muestraB.length ? muestraB.map(b => `<div>• ${escapeHtml(b)}</div>`).join("") : "")
+        `<div class="font-bold text-sky-300 mt-1">ℹ️ ${faltan} CTOs sin F/R/A/P · Bloques cercanos:</div>` +
+        muestraB.map(b => `<div>• ${escapeHtml(b)}</div>`).join("")
       );
     }
     if (notasDiag.length > 0) {
