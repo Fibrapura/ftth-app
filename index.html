@@ -2,14 +2,16 @@
 <html lang="es" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes, viewport-fit=cover" />
   <meta name="theme-color" content="#09090b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FTTH Studio" />
   <title>FTTH Studio</title>
 
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=4.7" />
+  <link rel="stylesheet" href="./styles.css?v=4.8" />
 </head>
 <body>
 
@@ -110,7 +112,7 @@
     </div>
   </div>
 
-  <!-- 4. VISOR ZOOM UNIVERSAL (SIEMPRE POR ENCIMA DE MODALES DE FOTOS + MENÚ ⋮) -->
+  <!-- 4. VISOR ZOOM UNIVERSAL -->
   <div id="zoomModal" class="modal-overlay zoom-modal-top !p-0">
     <div id="zoomViewport" class="zoom-viewport">
       <img id="zoomImg" class="zoom-img" src="" />
@@ -126,13 +128,13 @@
     <div id="zoomCaption" class="zoom-caption" style="display:none;"></div>
   </div>
 
-  <!-- 5. VACIAR LOTE ACTUAL -->
+  <!-- 5. VACIAR CAJA / LOTES -->
   <div id="confirmarRestaurarModal" class="modal-overlay" onclick="document.getElementById('confirmarRestaurarModal').style.display='none'">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-11 h-11 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-3 text-red-400 text-lg">↺</div>
-      <div class="text-[15px] font-bold text-zinc-100 mb-1.5 leading-snug">¿Vaciar lote actual?</div>
+      <div id="tituloVaciarModal" class="text-[15px] font-bold text-zinc-100 mb-1.5 leading-snug">¿Vaciar caja actual?</div>
       <div class="text-[11.5px] text-zinc-400 mb-4">Se guarda copia en Copias.</div>
-      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-red-500 !to-red-600 !border-red-400/50" onclick="ejecutarRestauracionPaginaConfirmada()">Vaciar lote</button>
+      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-red-500 !to-red-600 !border-red-400/50" onclick="ejecutarRestauracionPaginaConfirmada()">Vaciar</button>
     </div>
   </div>
 
@@ -152,7 +154,7 @@
       <div class="w-11 h-11 rounded-full bg-amber-500/15 border border-amber-400/40 flex items-center justify-center mx-auto mb-3 text-amber-300 text-lg">⚠️</div>
       <div class="text-[15px] font-extrabold text-amber-200 mb-2">¿Cambiar código?</div>
       <div id="textoAvisoCambioCompletar" class="text-[12px] text-zinc-300 mb-4 leading-relaxed"></div>
-      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-amber-500 !to-amber-600 !border-amber-300/50 !text-zinc-950" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
+      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-sky-500 !to-sky-600 !border-sky-300/50 !text-white" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
     </div>
   </div>
 
@@ -205,7 +207,7 @@
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-3">
         <span class="text-[15px] font-extrabold text-sky-400">✏️ Renombrar / Mover</span>
-        <span id="moverPreviewCodigo" class="font-mono text-[12px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 rounded-full"></span>
+        <span id="moverPreviewCodigo" class="font-mono text-[12px] font-bold text-sky-300 bg-sky-500/15 border border-sky-500/35 px-2.5 py-0.5 rounded-full"></span>
       </div>
 
       <div class="mb-2.5 relative">
@@ -239,11 +241,17 @@
         <button id="btnConfirmarMover" type="button" class="btn-confirm !m-0 !py-2.5" onclick="confirmarAccionModalMover('normal')">💾 Guardar cambios</button>
       </div>
       <div id="botonesMoverColision" style="display:none;" class="grid grid-cols-2 gap-2">
-        <button type="button" class="small-btn justify-center !py-2.5 !bg-amber-600/85 !border-none !text-white" onclick="confirmarAccionModalMover('sustituir')">Sustituir</button>
-        <button type="button" class="small-btn justify-center !py-2.5 !bg-sky-600 !border-none !text-white" onclick="confirmarAccionModalMover('mantener')">Mantener ambas</button>
+        <button type="button" class="choice-btn selected !py-2.5" onclick="confirmarAccionModalMover('sustituir')">Sustituir</button>
+        <button type="button" class="choice-btn !py-2.5" onclick="confirmarAccionModalMover('mantener')">Mantener ambas</button>
       </div>
     </div>
   </div>
+
+  <!-- INPUTS OCULTOS GLOBALES -->
+  <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="archivosSeleccionados(event, 'CAMARA')" />
+  <input type="file" id="vistaFileInput" accept="image/*" style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
+  <input type="file" id="cardGalMultiInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'CARD_MULTI')" />
+  <input type="file" id="paqueteInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'PAQUETE')" />
 
   <!-- BARRA SUPERIOR -->
   <div class="top-utility-bar">
@@ -254,7 +262,7 @@
 
     <div class="flex gap-1.5 items-center">
       <button type="button" id="btnRestaurarEscondido" class="util-pill !text-red-300 !border-red-500/35 !bg-red-500/10" style="display:none;" onclick="event.stopPropagation(); pedirConfirmacionRestaurarPagina()">
-        ↺ Vaciar lote
+        ↺ Vaciar caja
       </button>
       <button type="button" class="util-pill" onclick="event.stopPropagation(); abrirGateAjustes()">
         <span id="dotEstadoConexion" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
@@ -263,105 +271,111 @@
     </div>
   </div>
 
-  <!-- 3 PESTAÑAS PRINCIPALES -->
-  <div class="tabs-3">
-    <div class="tab active" id="tabRafaga" onclick="cambiarTab('rafaga')">📸 Captura</div>
+  <!-- 4 PESTAÑAS PRINCIPALES -->
+  <div class="tabs-4">
+    <div class="tab active" id="tabCaja" onclick="cambiarTab('caja')">📷 Caja</div>
+    <div class="tab" id="tabLotes" onclick="cambiarTab('lotes')">
+      <span>🗂️ Lotes</span>
+      <span id="badgeLotesCount" class="tab-badge" style="display:none;">0</span>
+    </div>
     <div class="tab" id="tabMapa" onclick="cambiarTab('mapa')">📍 Mapa</div>
     <div class="tab" id="tabListado" onclick="cambiarTab('listado')">📋 Listado</div>
   </div>
 
-  <!-- ==================== PESTAÑA 1: CAPTURA DE CAMPO ==================== -->
-  <div id="vistaRafaga" class="box">
-    <div id="bannerColaOffline" style="display:none;" class="offline-queue-banner">
-      <div id="textoColaOffline" class="text-[12px] font-semibold text-amber-200">
-        📡 Pendientes sin red
-      </div>
-      <button type="button" id="btnReintentarColaOffline" class="small-btn !bg-amber-400 !text-zinc-950 !border-none !font-bold" onclick="reintentarSubidaPendienteOffline()">
-        🔄 Reintentar
-      </button>
+  <!-- BANNER COLA OFFLINE / PROGRESO SUBIDA GLOBAL -->
+  <div id="bannerColaOffline" style="display:none;" class="offline-queue-banner">
+    <div id="textoColaOffline" class="text-[12px] font-semibold text-amber-200">
+      📡 Pendientes sin red
     </div>
+    <button type="button" id="btnReintentarColaOffline" class="small-btn !bg-sky-600 !text-white !border-none !font-bold" onclick="reintentarSubidaPendienteOffline()">
+      🔄 Reintentar
+    </button>
+  </div>
 
+  <div id="barraProgresoSubida" style="display:none;" class="upload-progress-box mb-2.5">
+    <div class="flex justify-between items-center text-[12px] font-bold text-sky-300">
+      <span id="textoProgresoSubida">Subiendo...</span>
+      <span id="pctProgresoSubida" class="font-mono">0%</span>
+    </div>
+    <div class="upload-progress-track">
+      <div id="fillProgresoSubida" class="upload-progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- ==================== PESTAÑA 1: CAJA (1 SOLA CAJA EN DIRECTO) ==================== -->
+  <div id="vistaCaja" class="box">
     <div class="flex justify-between items-center mb-2 px-1 min-h-[18px]">
       <span id="gpsLivePill" class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400 font-mono">
         <span id="gpsLiveDot" class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>
         <span id="gpsLiveText">Sin GPS</span>
       </span>
-      <span id="ocrStatusHint" class="text-[10.5px] font-mono text-sky-400"></span>
+      <span id="ocrStatusHintCaja" class="text-[10.5px] font-mono text-sky-400"></span>
     </div>
 
-    <!-- Inputs ocultos -->
-    <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="archivosSeleccionados(event, 'CAMARA')" />
-    <input type="file" id="vistaFileInput" accept="image/*" style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
-    <input type="file" id="cardGalMultiInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'CARD_MULTI')" />
-    <input type="file" id="paqueteInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'PAQUETE')" />
-
-    <!-- ESTADO 0 CAJAS: 4 botones de cámara + Varias fotos compacto -->
-    <div id="capturaTopEmpty">
-      <div class="cam-4-grid">
-        <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Abierta" oncontextmenu="return false">
-          <span class="hold-progress"></span>
-          <span class="cam-icon">📷</span>
-          <span>Abierta</span>
-        </button>
-        <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Cerrada" oncontextmenu="return false">
-          <span class="hold-progress"></span>
-          <span class="cam-icon">📷</span>
-          <span>Cerrada</span>
-        </button>
-        <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Potencia" oncontextmenu="return false">
-          <span class="hold-progress"></span>
-          <span class="cam-icon">📷</span>
-          <span>Potencia</span>
-        </button>
-        <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Panorámica" oncontextmenu="return false">
-          <span class="hold-progress"></span>
-          <span class="cam-icon">📷</span>
-          <span>Panorámica</span>
-        </button>
-      </div>
-      <div class="cam-hint-bar">Un toque abre Cámara · Mantén pulsado abre galería</div>
-
-      <button type="button" class="btn-gal-compact" onclick="abrirPaqueteFotos()">
-        🖼️ Varias fotos
+    <div id="cam4GridCaja" class="cam-4-grid">
+      <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Abierta" oncontextmenu="return false">
+        <span class="hold-progress"></span>
+        <span class="cam-icon">📷</span>
+        <span>Abierta</span>
+      </button>
+      <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Cerrada" oncontextmenu="return false">
+        <span class="hold-progress"></span>
+        <span class="cam-icon">📷</span>
+        <span>Cerrada</span>
+      </button>
+      <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Potencia" oncontextmenu="return false">
+        <span class="hold-progress"></span>
+        <span class="cam-icon">📷</span>
+        <span>Potencia</span>
+      </button>
+      <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Panorámica" oncontextmenu="return false">
+        <span class="hold-progress"></span>
+        <span class="cam-icon">📷</span>
+        <span>Panorámica</span>
       </button>
     </div>
+    <div class="cam-hint-bar">Un toque abre Cámara · Mantén pulsado abre galería</div>
 
-    <!-- ESTADO 1+ CAJAS: tira compacta de 2 botones (la barra viajera va dentro de la caja activa) -->
-    <div id="capturaTopHasCards" class="captura-top-strip" style="display:none;">
-      <button type="button" class="btn-strip-new" onclick="crearNuevaCajaVaciaActiva()">➕ Nueva caja</button>
-      <button type="button" class="btn-strip-multi" onclick="abrirPaqueteFotos()">🖼️ Varias fotos</button>
+    <button type="button" class="btn-gal-compact" onclick="abrirGaleriaEnCajaActual()">
+      🖼️ Añadir desde galería
+    </button>
+
+    <div id="contenedorCaja"></div>
+
+    <button id="btnSubirCaja" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida('caja')">
+      ☁️ Subir fotos
+    </button>
+  </div>
+
+  <!-- ==================== PESTAÑA 2: LOTES (VARIAS CAJAS DESDE GALERÍA) ==================== -->
+  <div id="vistaLotes" class="box" style="display:none;">
+    <div class="flex justify-between items-center mb-2 px-1 min-h-[18px]">
+      <span class="text-[11px] font-semibold text-zinc-400">Agrupación automática por hora, GPS y OCR</span>
+      <span id="ocrStatusHintLotes" class="text-[10.5px] font-mono text-sky-400"></span>
     </div>
+
+    <button type="button" class="btn-gal-wide" onclick="abrirPaqueteFotos()">
+      🖼️ Seleccionar varias fotos
+    </button>
 
     <div id="bannerPuebloEnBloque" style="display:none;" class="mt-2.5 bg-amber-500/10 border border-amber-500/40 rounded-xl px-3 py-2 flex justify-between items-center gap-2 relative">
       <span class="text-[11.5px] font-semibold text-amber-200">⚠️ Varias cajas sin GPS</span>
       <div class="relative">
-        <button type="button" class="small-btn !bg-amber-400 !text-zinc-950 !border-none !font-bold" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
+        <button type="button" class="small-btn !bg-sky-600 !text-white !border-none !font-bold" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
           Elegir pueblo ▾
         </button>
         <div id="menuPuebloMasivo" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
       </div>
     </div>
 
-    <div id="contenedorTarjetas"></div>
+    <div id="contenedorLotes"></div>
 
-    <div id="barraProgresoSubida" style="display:none;" class="upload-progress-box">
-      <div class="flex justify-between items-center text-[12px] font-bold text-sky-300">
-        <span id="textoProgresoSubida">Subiendo...</span>
-        <span id="pctProgresoSubida" class="font-mono">0%</span>
-      </div>
-      <div class="upload-progress-track">
-        <div id="fillProgresoSubida" class="upload-progress-fill"></div>
-      </div>
-    </div>
-
-    <div id="msgEstado" class="mt-3 text-center font-semibold text-[12.5px]"></div>
-
-    <button id="btnSubirTodas" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida()">
-      ☁️ Subir fotos
+    <button id="btnSubirLotes" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida('lotes')">
+      ☁️ Subir lote
     </button>
   </div>
 
-  <!-- ==================== PESTAÑA 2: MAPA A PANTALLA COMPLETA ==================== -->
+  <!-- ==================== PESTAÑA 3: MAPA A PANTALLA COMPLETA ==================== -->
   <div id="vistaMapa" style="display:none;">
     <div class="map-fullscreen-wrap">
       <div id="mapaCercanos" style="height:100%; width:100%;"></div>
@@ -398,7 +412,7 @@
     </div>
   </div>
 
-  <!-- ==================== PESTAÑA 3: LISTADO ==================== -->
+  <!-- ==================== PESTAÑA 4: LISTADO ==================== -->
   <div id="vistaListado" style="display:none;">
     <div class="box !p-3">
       <div class="excel-toolbar">
@@ -441,9 +455,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=4.7"></script>
-  <script src="./ruleta.js?v=4.7"></script>
-  <script src="./mapa-dxf.js?v=4.7"></script>
-  <script src="./app.js?v=4.7"></script>
+  <script src="./core.js?v=4.8"></script>
+  <script src="./ruleta.js?v=4.8"></script>
+  <script src="./mapa-dxf.js?v=4.8"></script>
+  <script src="./app.js?v=4.8"></script>
 </body>
 </html>
