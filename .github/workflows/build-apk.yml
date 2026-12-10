@@ -94,7 +94,7 @@ jobs:
                   minSdk 24
                   targetSdk 34
                   versionCode 40 + buildNum
-                  versionName "4.5.${buildNum}"
+                  versionName "4.8.${buildNum}"
               }
 
               signingConfigs {
@@ -127,6 +127,7 @@ jobs:
               implementation 'androidx.appcompat:appcompat:1.7.0'
               implementation 'androidx.exifinterface:exifinterface:1.3.7'
               implementation 'com.google.mlkit:text-recognition:16.0.1'
+              implementation 'androidx.work:work-runtime-ktx:2.9.1'
           }
           EOF
 
