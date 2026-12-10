@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.6 — APP.JS
-// Barra viajera, cabecera 2x2/1x4, fotos ☁️ integradas, Zoom con ⋮,
-// Listado en tarjetas separadas por tipo, OCR x3 y salto desde notificación
+// FTTH STUDIO PRO v4.7 — APP.JS
+// Ordenación previa EXIF (hora/GPS), compresión doble rápida, prioridad
+// Cerrada sobre Abierta con relectura automática, Zoom con ⋮ y Listado v4.6
 // ============================================================================
 
 const APP_DATA = {
@@ -773,6 +773,7 @@ async function archivosSeleccionados(event, origen) {
   await procesarListaDeArchivos(files, origen, APP_DATA.vistaPendienteInput || "Cerrada", null);
 }
 
+// 1º Lee EXIF en paralelo -> 2º Ordena y agrupa por hora y GPS -> 3º Comprime en 1 sola pasada -> 4º Lanza OCR
 async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) {
   const esExtra = APP_DATA.proximaFotoEsExtra;
   const targetCardId = APP_DATA.targetCardIdInput;
@@ -782,6 +783,40 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   const esPaqueteLibre = origen === "PAQUETE" && !targetCardId;
   const esMultiEnCaja = origen === "CARD_MULTI" && Boolean(targetCardId);
   const ancladaCardId = targetCardId || null;
+  const hint = document.getElementById("ocrStatusHint");
+
+  if (hint && files.length > 1) hint.textContent = "⏳ Leyendo hora y GPS...";
+
+  // PASO 1: Leer EXIF (hora + GPS) de todo el lote en paralelo (<50 ms)
+  const entradas = await Promise.all(files.map(async (file, idx) => {
+    const exif = (exifOverrides && exifOverrides[idx]) || await leerExifFoto(file);
+    if (origen === "CAMARA" && exif.lat === null && FTTH_STATE.gpsLive.ok) {
+      exif.lat = FTTH_STATE.gpsLive.lat;
+      exif.lng = FTTH_STATE.gpsLive.lng;
+    }
+    const parsedName = extraerMetaNombreArchivo(exif.fileName || file.name);
+    return {
+      file,
+      exif,
+      mediaId: Number((exifOverrides && exifOverrides[idx] && exifOverrides[idx].mediaId) || parsedName.mediaId || 0),
+      fileName: parsedName.fileName || file.name || ""
+    };
+  }));
+
+  // PASO 2: Ordenar el lote por hora EXIF (o nombre natural si no hay EXIF) ANTES de crear cajas
+  if (esPaqueteLibre && entradas.length > 1) {
+    const tienenExifReal = entradas.some(e => e.exif.hasExifDate);
+    if (tienenExifReal) {
+      entradas.sort((a, b) => {
+        if (a.exif.hasExifDate && b.exif.hasExifDate) return (a.exif.dateMs || 0) - (b.exif.dateMs || 0);
+        if (a.exif.hasExifDate) return -1;
+        if (b.exif.hasExifDate) return 1;
+        return a.fileName.localeCompare(b.fileName, undefined, { numeric: true });
+      });
+    } else {
+      entradas.sort((a, b) => a.fileName.localeCompare(b.fileName, undefined, { numeric: true }));
+    }
+  }
 
   let cardAterrizaje = null;
   if (ancladaCardId) {
@@ -790,28 +825,57 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   if (!cardAterrizaje && !esPaqueteLibre) {
     cardAterrizaje = obtenerTarjetaActiva();
   }
-  if (!cardAterrizaje) {
+  if (!cardAterrizaje && !esPaqueteLibre) {
     cardAterrizaje = crearTarjetaNueva({});
     APP_DATA.cards.push(cardAterrizaje);
   }
-  APP_DATA.activeCardId = cardAterrizaje.id;
 
-  const vistasLibresIniciales = () => {
+  const cicloDefault = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
+  const libresEnCaja = (() => {
+    if (!cardAterrizaje) return cicloDefault;
     const orden = cardAterrizaje.tipo === "CTO"
       ? ["Cerrada", "Abierta", "Potencia", "Panorámica"]
       : ["Cerrada", "Abierta", "Panorámica"];
     const usadas = obtenerVistasHechasDeCard(cardAterrizaje);
     return orden.filter(v => !usadas.has(v));
+  })();
+
+  const encajaEnCardPorGpsYHora = (card, exif) => {
+    const ref = card.fotos[card.fotos.length - 1];
+    if (!ref) return true;
+    const ambosGps = exif.lat !== null && ref.lat !== null;
+    const ambosExif = exif.hasExifDate && ref.hasExifDate;
+    if (ambosGps && distanciaMetros(exif.lat, exif.lng, ref.lat, ref.lng) > 25) return false;
+    if (ambosExif && Math.abs((exif.dateMs || 0) - (ref.dateMs || 0)) > 5 * 60000) return false;
+    if (!ambosGps && !ambosExif && !card._esDeEsteLote) return false;
+    return true;
   };
-  const libres = vistasLibresIniciales();
-  const cicloDefault = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
 
-  const placeholders = files.map((file, idx) => {
+  // Crear placeholders ya repartidos en sus cajas ordenadas por hora/GPS
+  const placeholders = entradas.map((ent, idx) => {
+    let destCard = cardAterrizaje;
+
+    if (esPaqueteLibre) {
+      destCard = null;
+      for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
+        const c = APP_DATA.cards[i];
+        if (c.bloqueadaCompletar || c.separadaManual) continue;
+        if (encajaEnCardPorGpsYHora(c, ent.exif)) { destCard = c; break; }
+      }
+      if (!destCard) {
+        destCard = crearTarjetaNueva({ lat: ent.exif.lat, lng: ent.exif.lng });
+        destCard._esDeEsteLote = true;
+        APP_DATA.cards.push(destCard);
+      }
+    }
+
     let vistaIni = vistaFija;
-    if (esPaqueteLibre) vistaIni = cicloDefault[idx % cicloDefault.length];
-    else if (esMultiEnCaja) vistaIni = libres[idx] || cicloDefault[idx % cicloDefault.length];
+    if (esPaqueteLibre) {
+      vistaIni = cicloDefault[destCard.fotos.length % cicloDefault.length];
+    } else if (esMultiEnCaja) {
+      vistaIni = libresEnCaja[idx] || cicloDefault[idx % cicloDefault.length];
+    }
 
-    const parsedName = extraerMetaNombreArchivo(file.name);
     const fotoObj = {
       id: generarUid("f"),
       clientUploadId: generarUid("up"),
@@ -822,15 +886,16 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       esExtraMismaVista: esExtra,
       ancladaEnCardId: ancladaCardId,
       usarParaPotencia: false,
-      lat: null,
-      lng: null,
-      dateMs: file.lastModified || Date.now(),
-      hasExifDate: false,
-      mediaId: parsedName.mediaId,
-      fileName: parsedName.fileName,
-      fileSize: file.size || 0,
+      lat: ent.exif.lat,
+      lng: ent.exif.lng,
+      dateMs: ent.exif.dateMs,
+      hasExifDate: Boolean(ent.exif.hasExifDate),
+      mediaId: ent.mediaId,
+      fileName: ent.fileName,
+      fileSize: ent.exif.fileSize || ent.file.size || 0,
       dHash: "",
       esBorrosa: false,
+      releidaPorConflicto: false,
       ocrEstado: "pendiente",
       ocrCodigo: null,
       ocrTipo: null,
@@ -839,37 +904,32 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       ocrMotor: "",
       ocrBase64Temp: null
     };
-    cardAterrizaje.fotos.push(fotoObj);
-    return { file, fotoObj, exifOverride: exifOverrides && exifOverrides[idx] };
+
+    destCard.fotos.push(fotoObj);
+    completarGpsYPuebloDeCard(destCard, fotoObj);
+    return { ent, fotoObj, card: destCard };
   });
 
-  const hint = document.getElementById("ocrStatusHint");
-  if (hint) hint.textContent = `⏳ Preparando 1/${files.length}...`;
+  APP_DATA.cards.forEach(c => { delete c._esDeEsteLote; });
+  if (placeholders.length > 0) {
+    APP_DATA.activeCardId = placeholders[placeholders.length - 1].card.id;
+  }
+
+  if (hint) hint.textContent = `⏳ Preparando 1/${placeholders.length}...`;
   renderTarjetas();
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
+  // PASO 3: Compresión rápida en 1 sola decodificación por foto
   const fotosListas = [];
   let duplicadasOmitidas = 0;
 
   for (let i = 0; i < placeholders.length; i++) {
-    const { file, fotoObj, exifOverride } = placeholders[i];
+    const { ent, fotoObj, card } = placeholders[i];
     if (hint) hint.textContent = `⏳ Preparando ${i + 1}/${placeholders.length}...`;
 
     try {
-      const exif = exifOverride || await leerExifFoto(file);
-      if (origen === "CAMARA" && exif.lat === null && FTTH_STATE.gpsLive.ok) {
-        exif.lat = FTTH_STATE.gpsLive.lat;
-        exif.lng = FTTH_STATE.gpsLive.lng;
-      }
-
-      const compDrive = await comprimirImagen(file, 1280, 0.72, false);
-      const parsedExifName = extraerMetaNombreArchivo(exif.fileName || fotoObj.fileName);
-
-      fotoObj.mediaId = Number((exifOverride && exifOverride.mediaId) || parsedExifName.mediaId || fotoObj.mediaId || 0);
-      fotoObj.fileName = parsedExifName.fileName || fotoObj.fileName;
-      fotoObj.fileSize = exif.fileSize || file.size || 0;
-      fotoObj.dateMs = exif.dateMs;
-      fotoObj.dHash = compDrive.dHash || "";
+      const comp = await comprimirImagenDoble(ent.file);
+      fotoObj.dHash = comp.dHash || "";
 
       if (esFotoDuplicadaEnSesion(fotoObj, fotoObj.id)) {
         duplicadasOmitidas++;
@@ -879,25 +939,20 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
         continue;
       }
 
-      const compOcr = await comprimirImagen(file, 720, 0.68, true);
-
       const blobId = generarUid("blob");
-      await idbSet("blobs", blobId, compDrive.blob);
-      asegurarBlobUrl(blobId, compDrive.blob);
+      await idbSet("blobs", blobId, comp.blob);
+      asegurarBlobUrl(blobId, comp.blob);
 
       fotoObj.blobId = blobId;
-      fotoObj.lat = exif.lat;
-      fotoObj.lng = exif.lng;
-      fotoObj.hasExifDate = Boolean(exif.hasExifDate);
-      fotoObj.esBorrosa = compDrive.blurScore < 35;
-      fotoObj.ocrBase64Temp = compOcr.base64;
+      fotoObj.esBorrosa = comp.blurScore < 35;
+      fotoObj.ocrBase64Temp = comp.ocrBase64;
       fotoObj.cargando = false;
 
       if (!esPaqueteLibre && !ancladaCardId) {
-        reubicarFotoSueltaPorGpsYHora(cardAterrizaje, fotoObj);
+        reubicarFotoSueltaPorGpsYHora(card, fotoObj);
       } else {
-        completarGpsYPuebloDeCard(cardAterrizaje, fotoObj);
-        evaluarCruceDxfDeTarjeta(cardAterrizaje);
+        completarGpsYPuebloDeCard(card, fotoObj);
+        evaluarCruceDxfDeTarjeta(card);
       }
 
       fotosListas.push(fotoObj);
@@ -914,10 +969,6 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     mostrarToast(`⚠️ ${plural(duplicadasOmitidas, "foto repetida omitida", "fotos repetidas omitidas")}`, 3400);
   }
 
-  if (esPaqueteLibre && fotosListas.length > 0) {
-    repartirPaquetePorGpsYHora(cardAterrizaje, fotosListas);
-  }
-
   APP_DATA.cards = APP_DATA.cards.filter(c =>
     c.fotos.length > 0 ||
     (c.cloudFotos && c.cloudFotos.length > 0) ||
@@ -928,6 +979,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   await guardarSnapshotHistorial();
   await guardarSesionYRender();
 
+  // PASO 4: Una vez ordenadas por hora/GPS y preparadas, entra el OCR interno
   if (fotosListas.length > 0) {
     const jobs = fotosListas.map(f => ({
       fotoId: f.id,
@@ -975,7 +1027,7 @@ function reubicarFotoSueltaPorGpsYHora(cardActual, fotoObj) {
   if (fotoObj.lat !== null && ref.lat !== null && distanciaMetros(fotoObj.lat, fotoObj.lng, ref.lat, ref.lng) > 25) {
     esOtraCaja = true;
   }
-  if (!esOtraCaja && fotoObj.hasExifDate && ref.hasExifDate && Math.abs(fotoObj.dateMs - ref.dateMs) > 4 * 60000) {
+  if (!esOtraCaja && fotoObj.hasExifDate && ref.hasExifDate && Math.abs(fotoObj.dateMs - ref.dateMs) > 5 * 60000) {
     esOtraCaja = true;
   }
   if (esOtraCaja) {
@@ -990,57 +1042,6 @@ function reubicarFotoSueltaPorGpsYHora(cardActual, fotoObj) {
     completarGpsYPuebloDeCard(cardActual, fotoObj);
     evaluarCruceDxfDeTarjeta(cardActual);
   }
-}
-
-function repartirPaquetePorGpsYHora(cardContenedor, fotosLote) {
-  const loteIds = new Set(fotosLote.map(f => f.id));
-  cardContenedor.fotos = cardContenedor.fotos.filter(f => !loteIds.has(f.id));
-  if (cardContenedor.fotos.length === 0 && !(cardContenedor.cloudFotos && cardContenedor.cloudFotos.length > 0) && !cardContenedor.mantenerVacia) {
-    APP_DATA.cards = APP_DATA.cards.filter(c => c.id !== cardContenedor.id);
-  }
-
-  const ordenadas = [...fotosLote];
-  const tienenExifReal = ordenadas.some(x => x.hasExifDate);
-  if (tienenExifReal) {
-    ordenadas.sort((a, b) => {
-      if (a.hasExifDate && b.hasExifDate) return (a.dateMs || 0) - (b.dateMs || 0);
-      if (a.hasExifDate) return -1;
-      if (b.hasExifDate) return 1;
-      return (a.fileName || "").localeCompare(b.fileName || "", undefined, { numeric: true });
-    });
-  } else {
-    ordenadas.sort((a, b) => (a.fileName || "").localeCompare(b.fileName || "", undefined, { numeric: true }));
-  }
-
-  const encajaEn = (card, f) => {
-    const ref = card.fotos[card.fotos.length - 1];
-    if (!ref) return true;
-    const ambosGps = f.lat !== null && ref.lat !== null;
-    const ambosExif = f.hasExifDate && ref.hasExifDate;
-    if (ambosGps && distanciaMetros(f.lat, f.lng, ref.lat, ref.lng) > 25) return false;
-    if (ambosExif && Math.abs(f.dateMs - ref.dateMs) > 4 * 60000) return false;
-    if (!ambosGps && !ambosExif && !card._esDeEsteLote) return false;
-    return true;
-  };
-
-  for (const f of ordenadas) {
-    let dest = null;
-    for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
-      const c = APP_DATA.cards[i];
-      if (c.bloqueadaCompletar || c.separadaManual) continue;
-      if (encajaEn(c, f)) { dest = c; break; }
-    }
-    if (!dest) {
-      dest = crearTarjetaNueva({ lat: f.lat, lng: f.lng });
-      dest._esDeEsteLote = true;
-      APP_DATA.cards.push(dest);
-    }
-    dest.fotos.push(f);
-    completarGpsYPuebloDeCard(dest, f);
-  }
-
-  APP_DATA.cards.forEach(c => { delete c._esDeEsteLote; });
-  if (APP_DATA.cards.length > 0) APP_DATA.activeCardId = APP_DATA.cards[APP_DATA.cards.length - 1].id;
 }
 
 // ==================== MOTOR OCR SECUENCIAL (ML KIT + GEMINI 3.5 FLASH LITE x3) ====================
@@ -1220,7 +1221,7 @@ async function procesarColaOcr() {
             f.vista = r.vista;
           }
 
-          if (!item.yaTieneMl) {
+          if (!item.yaTieneMl || item.job.forzarIA) {
             if (r.info) {
               f.ocrEstado = "ok";
               f.ocrCodigo = r.info.codigo;
@@ -1279,12 +1280,57 @@ async function procesarColaOcr() {
   APP_DATA.ocrRunning = false;
   if (hint) hint.textContent = "";
 
+  // Si alguna foto Abierta entró en conflicto con Cerrada (mismo sitio y <5 min), releerla automáticamente 1 vez
+  const relecturasPend = recogerRelecturasAbiertaPorConflicto();
+  if (relecturasPend.length > 0 && navigator.onLine && FTTH_STATE.pin) {
+    encolarFotosParaOcr(relecturasPend);
+    return;
+  }
+
   programarPrecheckDuplicadosDrive(250);
 }
 // === FIN PARTE 1 DE APP.JS ===
 
-
 // === INICIO PARTE 2 DE APP.JS ===
+
+// ==================== CONFLICTO CERRADA VS ABIERTA (≤25 m Y <5 MIN) ====================
+function estanEnMismoSitioYRango5Min(f1, f2) {
+  if (!f1 || !f2) return false;
+  const ambosGps = f1.lat !== null && f1.lng !== null && f2.lat !== null && f2.lng !== null;
+  const ambosExif = Boolean(f1.hasExifDate && f2.hasExifDate);
+  if (!ambosGps && !ambosExif) return false;
+  if (ambosGps && distanciaMetros(f1.lat, f1.lng, f2.lat, f2.lng) > 25) return false;
+  if (ambosExif && Math.abs((f1.dateMs || 0) - (f2.dateMs || 0)) >= 5 * 60000) return false;
+  return true;
+}
+
+function recogerRelecturasAbiertaPorConflicto() {
+  const jobs = [];
+  APP_DATA.cards.forEach(card => {
+    if (!card || card.bloqueadaCompletar) return;
+    const fCer = card.fotos.find(f => !f.cargando && f.vista === "Cerrada" && f.ocrCodigo);
+    if (!fCer) return;
+    card.fotos.forEach(fAbi => {
+      if (
+        !fAbi.cargando &&
+        fAbi.vista === "Abierta" &&
+        fAbi.ocrCodigo &&
+        fAbi.ocrCodigo !== fCer.ocrCodigo &&
+        !fAbi.releidaPorConflicto &&
+        estanEnMismoSitioYRango5Min(fCer, fAbi)
+      ) {
+        fAbi.releidaPorConflicto = true;
+        jobs.push({
+          fotoId: fAbi.id,
+          origen: "CONFLICTO_ABIERTA",
+          forzarIA: true,
+          esPaquete: false
+        });
+      }
+    });
+  });
+  return jobs;
+}
 
 // ==================== CONSOLIDACIÓN POST-OCR, RELEER (GPS/RA/DXF) Y FUSIÓN ====================
 function fusionarTarjetasDuplicadasSiCorresponde(cardPrioritariaId = null) {
@@ -1392,7 +1438,11 @@ function consolidarTarjetasTrasOcr() {
         const puntuarEncajeSubCard = (sc, f) => {
           const codsSub = sc.fotos.map(x => x.ocrCodigo).filter(Boolean);
           if (f.ocrCodigo && codsSub.length > 0 && !codsSub.includes(f.ocrCodigo)) {
-            return -1;
+            const cerEnSub = sc.fotos.find(x => x.vista === "Cerrada" && x.ocrCodigo);
+            const esConflictoMismoSitio =
+              (f.vista === "Abierta" && cerEnSub && estanEnMismoSitioYRango5Min(cerEnSub, f)) ||
+              (f.vista === "Cerrada" && sc.fotos.some(x => x.vista === "Abierta" && estanEnMismoSitioYRango5Min(f, x)));
+            if (!esConflictoMismoSitio) return -1;
           }
 
           let minDist = Infinity;
@@ -1414,7 +1464,7 @@ function consolidarTarjetasTrasOcr() {
           }
 
           if (hayCompGps && minDist > 25) return -1;
-          if (hayCompTime && minTime > 4 * 60000) return -1;
+          if (hayCompTime && minTime >= 5 * 60000) return -1;
 
           let score = 100;
           if (f.ocrCodigo && codsSub.includes(f.ocrCodigo)) score += 1000;
@@ -1476,6 +1526,7 @@ function consolidarTarjetasTrasOcr() {
   }
   APP_DATA.cards = trasRelectura;
 
+  // PASO 1: Partir tarjetas con 2+ códigos OCR distintos (sin partir si es Cerrada vs Abierta en mismo sitio y <5 min)
   const trasSeparar = [];
   for (const card of APP_DATA.cards) {
     if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
@@ -1489,15 +1540,29 @@ function consolidarTarjetasTrasOcr() {
       continue;
     }
 
-    const codigosUnicos = Array.from(new Set(card.fotos.map(f => f.ocrCodigo).filter(Boolean)));
-    if (codigosUnicos.length <= 1) {
+    const fCerCard = card.fotos.find(f => !f.cargando && f.vista === "Cerrada" && f.ocrCodigo);
+    const codigosEfectivos = new Set();
+    card.fotos.forEach(f => {
+      if (!f.ocrCodigo) return;
+      if (fCerCard && f.vista === "Abierta" && f.ocrCodigo !== fCerCard.ocrCodigo && estanEnMismoSitioYRango5Min(fCerCard, f)) {
+        codigosEfectivos.add(fCerCard.ocrCodigo);
+      } else {
+        codigosEfectivos.add(f.ocrCodigo);
+      }
+    });
+
+    if (codigosEfectivos.size <= 1) {
       trasSeparar.push(card);
       continue;
     }
 
     const anclas = [];
     card.fotos.forEach((f, idx) => {
-      if (f.ocrCodigo) anclas.push({ idx, codigo: f.ocrCodigo, foto: f });
+      if (!f.ocrCodigo) return;
+      const codEf = (fCerCard && f.vista === "Abierta" && f.ocrCodigo !== fCerCard.ocrCodigo && estanEnMismoSitioYRango5Min(fCerCard, f))
+        ? fCerCard.ocrCodigo
+        : f.ocrCodigo;
+      anclas.push({ idx, codigo: codEf, foto: f });
     });
 
     const grupos = new Map();
@@ -1507,7 +1572,13 @@ function consolidarTarjetasTrasOcr() {
     };
 
     card.fotos.forEach((f, idx) => {
-      if (f.ocrCodigo) { getGrupo(f.ocrCodigo).push(f); return; }
+      if (f.ocrCodigo) {
+        const codEf = (fCerCard && f.vista === "Abierta" && f.ocrCodigo !== fCerCard.ocrCodigo && estanEnMismoSitioYRango5Min(fCerCard, f))
+          ? fCerCard.ocrCodigo
+          : f.ocrCodigo;
+        getGrupo(codEf).push(f);
+        return;
+      }
 
       if (f.lat !== null && f.lng !== null) {
         let mejor = null, mejorD = Infinity;
@@ -1525,7 +1596,7 @@ function consolidarTarjetasTrasOcr() {
         for (const a of anclas) {
           if (a.foto.hasExifDate && a.foto.dateMs) {
             const diff = Math.abs(f.dateMs - a.foto.dateMs);
-            if (diff <= 4 * 60000 && diff < mejorT) { mejorT = diff; mejor = a; }
+            if (diff <= 5 * 60000 && diff < mejorT) { mejorT = diff; mejor = a; }
           }
         }
         if (mejor) { getGrupo(mejor.codigo).push(f); return; }
@@ -1576,6 +1647,7 @@ function consolidarTarjetasTrasOcr() {
     c.mantenerVacia
   );
 
+  // PASO 2: Recoger fotos huérfanas en tarjetas "Sin código" si coinciden en <=25 m o <5 min con tarjeta confirmada
   const confirmadas = APP_DATA.cards.filter(c => Boolean(c.codigo) && !c.separadaManual);
   if (confirmadas.length > 0) {
     for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
@@ -1594,7 +1666,7 @@ function consolidarTarjetasTrasOcr() {
             const diffT = ambosExif ? Math.abs((f.dateMs || 0) - (df.dateMs || 0)) : null;
 
             const okGps = dist !== null && dist <= 25;
-            const okTiempo = diffT !== null && diffT <= 4 * 60000;
+            const okTiempo = diffT !== null && diffT < 5 * 60000;
 
             if ((okGps && (diffT === null || okTiempo)) || (!ambosGps && okTiempo)) {
               const score = dist !== null ? dist : (diffT / 1000);
@@ -1642,16 +1714,12 @@ function evitarVistasDuplicadasEnCto(card) {
   });
 }
 
-function obtenerCodigoPorVista(card, vistaObjetivo) {
-  const f = card.fotos.find(x => x.vista === vistaObjetivo && x.ocrCodigo);
-  return f ? f.ocrCodigo : null;
-}
-
 function recalcularIdentidadYAlertasTarjeta(card) {
   const fCerrada = card.fotos.find(f => f.vista === "Cerrada" && f.ocrCodigo);
   const fAbierta = card.fotos.find(f => f.vista === "Abierta" && f.ocrCodigo);
   const fCualquiera = card.fotos.find(f => f.ocrCodigo);
 
+  // Cerrada (pegatina) siempre manda sobre Abierta (rotulador manual)
   const ganadora = fCerrada || fAbierta || fCualquiera;
 
   if (ganadora && !card.editadoManual && !card.bloqueadaCompletar) {
@@ -1688,10 +1756,13 @@ function evaluarCruceDxfDeTarjeta(card) {
   const alertas = [];
   card.candidatosCercanos = [];
 
-  const codCer = obtenerCodigoPorVista(card, "Cerrada");
-  const codAbi = obtenerCodigoPorVista(card, "Abierta");
-  if (codCer && codAbi && codCer !== codAbi) {
-    alertas.push(`Fotos mezcladas: Cerrada es ${codCer} y Abierta es ${codAbi}.`);
+  const fCer = card.fotos.find(x => !x.cargando && x.vista === "Cerrada" && x.ocrCodigo);
+  const fAbi = card.fotos.find(x => !x.cargando && x.vista === "Abierta" && x.ocrCodigo);
+  if (fCer && fAbi && fCer.ocrCodigo !== fAbi.ocrCodigo) {
+    // Si están en la misma ubicación (<=25 m) y <5 min, manda Cerrada sin mostrar alerta de fotos mezcladas
+    if (!estanEnMismoSitioYRango5Min(fCer, fAbi)) {
+      alertas.push(`Fotos mezcladas: Cerrada es ${fCer.ocrCodigo} y Abierta es ${fAbi.ocrCodigo}.`);
+    }
   }
 
   const desc = card.fotos.filter(f => f.ocrRawDescartado).map(f => `"${f.ocrRawDescartado}"`);
@@ -1808,6 +1879,7 @@ async function leerTarjetaConIA(cardId) {
     fotosNuevas.forEach(f => {
       f.ancladaEnCardId = null;
       f.vistaFijadaManual = false;
+      f.releidaPorConflicto = false;
       f.ocrCodigo = null;
       f.ocrTipo = null;
       f.ocrRawDescartado = "";
@@ -4068,7 +4140,6 @@ function renderListadoExcel() {
     resumenEl.innerHTML = `Total: <b class="text-white">${totalGlobal}</b> · <span class="text-emerald-400 font-bold">🟢 ${verdesGlobal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendGlobal}</span>`;
   }
 
-  // MODO BUSCADOR
   if (APP_DATA.listado.busqueda) {
     if (filtrosBar) filtrosBar.style.display = "none";
     if (headEl) headEl.style.display = "grid";
@@ -4097,7 +4168,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // MODO MÁS CERCANAS
   if (APP_DATA.listado.orden === "CERCA") {
     if (filtrosBar) {
       filtrosBar.style.display = "flex";
@@ -4132,7 +4202,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // MODO POR NODO
   if (filtrosBar) filtrosBar.style.display = "none";
 
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
@@ -4148,7 +4217,6 @@ function renderListadoExcel() {
   });
   const listaNodos = Array.from(mapaNodos.values()).sort((a, b) => (a.numNodo - b.numNodo) || a.nombre.localeCompare(b.nombre));
 
-  // NIVEL 1: ROOT
   if (APP_DATA.listado.nivel === "ROOT") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
@@ -4187,7 +4255,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 2A: EMPALMES RA
   if (APP_DATA.listado.nivel === "RA") {
     const filas = empalmesRA
       .filter(f => pasaFiltroEstado(f))
@@ -4215,7 +4282,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 2B: LISTA DE NODOS
   if (APP_DATA.listado.nivel === "NODOS") {
     if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
@@ -4264,7 +4330,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 3: DENTRO DEL NODO (3 TARJETAS INDEPENDIENTES CON SEPARACIÓN Y COLOR PROPIO)
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
@@ -4288,7 +4353,6 @@ function renderListadoExcel() {
   if (headEl) headEl.style.display = "none";
   cont.innerHTML = "";
 
-  // Barra superior independiente del nodo
   const bar = document.createElement("div");
   bar.className = "list-subbar-standalone";
   bar.innerHTML = `
@@ -4306,17 +4370,12 @@ function renderListadoExcel() {
     return;
   }
 
-  // 1ª Tarjeta (violeta): Nodo (N-XX)
   if (mostrarNodo) {
     cont.appendChild(crearTarjetaGrupoListado("group-nodo", "🏢", "Nodo", [filaPropioNodo], true));
   }
-
-  // 2ª Tarjeta (ámbar): Empalmes R.D. (se omite si el nodo no tiene empalmes)
   if (empNodo.length > 0) {
     cont.appendChild(crearTarjetaGrupoListado("group-emp", "🔀", "Empalmes R.D.", empNodo, false));
   }
-
-  // 3ª Tarjeta (azul): CTO's
   if (ctoNodo.length > 0) {
     cont.appendChild(crearTarjetaGrupoListado("group-cto", "📦", "CTO's", ctoNodo, false));
   }
