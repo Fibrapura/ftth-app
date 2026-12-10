@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.5 — APP.JS
+// FTTH STUDIO PRO v4.6 — APP.JS
 // Barra viajera, cabecera 2x2/1x4, fotos ☁️ integradas, Zoom con ⋮,
-// OCR secuencial x3 (720px + retry 503), galería marcada y salto desde notificación
+// Listado en tarjetas separadas por tipo, OCR x3 y salto desde notificación
 // ============================================================================
 
 const APP_DATA = {
@@ -729,7 +729,6 @@ function obtenerVistasHechasDeCard(card) {
   return hechas;
 }
 
-// Filtro anti-duplicados robusto (APK MediaId + Metadatos PC + Huella visual dHash)
 function esFotoDuplicadaEnSesion(fotoNueva, excluirId) {
   const newName = normTexto(fotoNueva.fileName);
   const newSize = Number(fotoNueva.fileSize || 0);
@@ -739,12 +738,10 @@ function esFotoDuplicadaEnSesion(fotoNueva, excluirId) {
     for (const f of c.fotos) {
       if (f.id === excluirId || f.cargando) continue;
 
-      // 1) Mismo ID nativo de MediaStore (APK)
       if (newMid > 0 && Number(f.mediaId || 0) === newMid) {
         return true;
       }
 
-      // 2) Mismo archivo en PC/Móvil (nombre + tamaño + fecha cercana)
       const fName = normTexto(f.fileName);
       const fSize = Number(f.fileSize || 0);
       if (newName && fName === newName && newSize > 0 && fSize === newSize) {
@@ -752,7 +749,6 @@ function esFotoDuplicadaEnSesion(fotoNueva, excluirId) {
         if (fotoNueva.dHash && f.dHash && distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 6) return true;
       }
 
-      // 3) Huella visual dHash casi idéntica (detecta duplicados incluso renombrados en PC)
       if (fotoNueva.dHash && f.dHash && typeof distanciaHammingHex === "function") {
         if (distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 4) {
           return true;
@@ -883,7 +879,6 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
         continue;
       }
 
-      // Mantener ~720px para leer etiquetas pequeñas en fachada y poste con nitidez
       const compOcr = await comprimirImagen(file, 720, 0.68, true);
 
       const blobId = generarUid("blob");
@@ -1115,7 +1110,6 @@ async function procesarColaOcr() {
     const jobsTanda = APP_DATA.ocrQueue.splice(0, APP_DATA.ocrQueue.length);
     const paraGemini = [];
 
-    // FASE 1: ML Kit offline instantáneo en APK (<100 ms)
     for (const job of jobsTanda) {
       const found = buscarFotoEnTarjetas(job.fotoId);
       if (!found) continue;
@@ -1181,7 +1175,6 @@ async function procesarColaOcr() {
 
     renderTarjetas();
 
-    // FASE 2: Lotes secuenciales de hasta 3 fotos a gemini-3.5-flash-lite (concurrencia = 1, pausa ~1.1 s entre lotes)
     const BATCH_SIZE = 3;
     const totalLotes = Math.ceil(paraGemini.length / BATCH_SIZE);
 
@@ -1284,12 +1277,13 @@ async function procesarColaOcr() {
 
   await guardarSesionYRender();
   APP_DATA.ocrRunning = false;
-  // Ocultar texto técnico OCR cuando queda en reposo
   if (hint) hint.textContent = "";
 
   programarPrecheckDuplicadosDrive(250);
 }
 // === FIN PARTE 1 DE APP.JS ===
+
+
 // === INICIO PARTE 2 DE APP.JS ===
 
 // ==================== CONSOLIDACIÓN POST-OCR, RELEER (GPS/RA/DXF) Y FUSIÓN ====================
@@ -1360,7 +1354,6 @@ function fusionarTarjetasDuplicadasSiCorresponde(cardPrioritariaId = null) {
 function consolidarTarjetasTrasOcr() {
   APP_DATA.cards.forEach(c => recalcularIdentidadYAlertasTarjeta(c));
 
-  // PASO 0: Relectura forzada ("🔄 Releer"): separa cajas mezcladas y re-deduce GPS/pueblo/prefijo RA
   const trasRelectura = [];
   for (const card of APP_DATA.cards) {
     if (card && card.relecturaForzada && !card.bloqueadaCompletar) {
@@ -1483,7 +1476,6 @@ function consolidarTarjetasTrasOcr() {
   }
   APP_DATA.cards = trasRelectura;
 
-  // PASO 1: Partir tarjetas con 2+ códigos OCR distintos
   const trasSeparar = [];
   for (const card of APP_DATA.cards) {
     if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
@@ -1584,7 +1576,6 @@ function consolidarTarjetasTrasOcr() {
     c.mantenerVacia
   );
 
-  // PASO 2: Recoger fotos huérfanas en tarjetas "Sin código" si coinciden en <=25 m o <=4 min con tarjeta confirmada
   const confirmadas = APP_DATA.cards.filter(c => Boolean(c.codigo) && !c.separadaManual);
   if (confirmadas.length > 0) {
     for (let i = APP_DATA.cards.length - 1; i >= 0; i--) {
@@ -1619,7 +1610,6 @@ function consolidarTarjetasTrasOcr() {
     }
   }
 
-  // PASO 3: Fusionar tarjetas con el mismo código real NO VACÍO
   fusionarTarjetasDuplicadasSiCorresponde(null);
 
   APP_DATA.cards.forEach(c => {
@@ -1673,7 +1663,6 @@ function recalcularIdentidadYAlertasTarjeta(card) {
       if (info.prefijo) card.prefijoRA = info.prefijo;
       card.codigo = info.codigo;
 
-      // Deducir pueblo automáticamente si es Empalme R.A. con prefijo oficial (ej. E-VPLA-02 -> Vera Playa)
       if (info.tipo === "EMPALME_RA" && info.prefijo && !card.pueblo) {
         const pPorPref = obtenerPuebloPorPrefijo(info.prefijo);
         if (pPorPref) {
@@ -1684,7 +1673,6 @@ function recalcularIdentidadYAlertasTarjeta(card) {
     }
   }
 
-  // Asegurar GPS de la tarjeta escaneando TODAS las fotos nuevas (corrige casos donde la 1ª foto no tenía EXIF)
   if (card.lat === null || card.lng === null) {
     const fGps = card.fotos.find(f => !f.cargando && f.lat !== null && f.lng !== null);
     if (fGps) {
@@ -1711,7 +1699,6 @@ function evaluarCruceDxfDeTarjeta(card) {
     alertas.push(`Texto descartado: ${desc.join(", ")}.`);
   }
 
-  // Si todavía no tiene pueblo pero el código actual es Empalme R.A. con prefijo oficial, resolverlo ya
   if (!card.pueblo && card.codigo) {
     const infoAct = normalizarCodigoStrict(card.codigo);
     if (infoAct && infoAct.prefijo) {
@@ -1791,7 +1778,6 @@ async function leerTarjetaConIA(cardId) {
   const card = APP_DATA.cards.find(c => c.id === cardId);
   if (!card) return;
 
-  // Regla de seguridad: Releer actúa SOLO sobre las fotos nuevas (ignora las ☁️)
   const fotosNuevas = card.fotos.filter(f => !f.cargando);
   if (!fotosNuevas.length) {
     mostrarToast("Sin fotos nuevas para releer");
@@ -1802,7 +1788,6 @@ async function leerTarjetaConIA(cardId) {
     return;
   }
 
-  // Re-evaluar GPS EXIF de todas las fotos nuevas de la caja antes de releer
   const fConGps = fotosNuevas.find(f => f.lat !== null && f.lng !== null);
   if (fConGps) {
     card.lat = fConGps.lat;
@@ -1816,7 +1801,6 @@ async function leerTarjetaConIA(cardId) {
     card.separadaManual = false;
     card.dxfAsignado = false;
     card.relecturaForzada = true;
-    // Si tiene GPS real en sus fotos, limpiar pueblo para re-deducirlo limpio contra el .DXF actualizado
     if (fConGps) {
       card.pueblo = "";
       card.provincia = "";
@@ -1831,7 +1815,6 @@ async function leerTarjetaConIA(cardId) {
     });
   }
 
-  // Recalcular GPS/pueblo de inmediato por si ya coincide con .DXF
   completarGpsYPuebloDeCard(card, fConGps);
   evaluarCruceDxfDeTarjeta(card);
   renderTarjetas();
@@ -2026,7 +2009,6 @@ function renderTarjetas() {
     const reqTxt = evaluarProgresoLocalTarjeta(card);
     const totalCardFotos = card.fotos.length + (card.cloudFotos ? card.cloudFotos.length : 0);
 
-    // Cabecera 2x2 en móvil ([Código] [✕] / [Pueblo] [🔄 Releer]) y 1 fila en PC ([Código] [Pueblo] ... [🔄 Releer] [✕])
     let html = `
       <div class="element-header">
         <div class="eh-code">
@@ -2090,7 +2072,6 @@ function renderTarjetas() {
       `;
     }
 
-    // Barra viajera adherida SOLO a la caja activa; botón discreto en inactivas
     if (esActiva) {
       html += construirHtmlBarraViajera(card);
     }
@@ -2116,7 +2097,6 @@ function renderTarjetas() {
         : `<div class="col-span-2 text-center text-[11px] text-zinc-500 py-2">Sin fotos todavía</div>`;
     }
 
-    // 1) Fotos nuevas locales
     card.fotos.forEach(f => {
       if (f.cargando) {
         html += `
@@ -2171,7 +2151,6 @@ function renderTarjetas() {
       `;
     });
 
-    // 2) Fotos ya subidas integradas en la misma tarjeta (con sello discreto ☁️)
     cloudList.forEach(cf => {
       const cachedSrc = APP_DATA.driveThumbUrls.get(cf.fileId) || "";
       const imgId = `cloudThumb_${card.id}_${cf.fileId}`;
@@ -3578,7 +3557,7 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
   } catch (_) {}
 };
 
-// ==================== PESTAÑA 3: LISTADO v4.5 (DESPLEGADO POR NODO + VISTAS SIN RECUADROS) ====================
+// ==================== PESTAÑA 3: LISTADO v4.6 (TARJETAS SEPARADAS POR BLOQUE) ====================
 function actualizarEtiquetaPuebloListado() {
   const el = document.getElementById("txtEstadoPueblo");
   if (el) el.textContent = `📍 ${APP_DATA.listado.pueblo} (${APP_DATA.listado.provincia})`;
@@ -3689,7 +3668,6 @@ function construirFilasListadoPueblo(pueblo) {
   return filas;
 }
 
-// Buscador permisivo con ranking de precisión
 function parsearIntencionBusqueda(queryRaw) {
   const qNorm = normTexto(queryRaw);
   const qSpace = qNorm.replace(/[^a-z0-9]+/g, " ").trim();
@@ -3979,7 +3957,6 @@ function crearElementoFilaListado(f, mostrarDistancia) {
   wrap.className = "excel-row-wrap";
   wrap.id = `rowList_${f.codigo}`;
 
-  // Letras limpias sin recuadros ni rellenos
   const vLetras = f.tipo === "CTO"
     ? `
       <span class="ev-txt ${f.vistas.Abierta ? "ok" : "miss"}">A</span>
@@ -4044,12 +4021,43 @@ function crearElementoFilaListado(f, mostrarDistancia) {
   return wrap;
 }
 
+function crearTarjetaGrupoListado(claseGrupo, icono, titulo, filas, esUnicoNodo = false) {
+  const card = document.createElement("div");
+  card.className = `list-group-card ${claseGrupo}`;
+
+  const okCount = filas.filter(x => x.completo).length;
+  const pendCount = filas.length - okCount;
+
+  const metaHtml = esUnicoNodo
+    ? (okCount > 0 ? `<span class="text-emerald-400">🟢 Completo</span>` : `<span class="text-amber-400">🟠 Pendiente</span>`)
+    : `<span class="text-emerald-400">🟢 ${okCount}</span> · <span class="text-amber-400">🟠 ${pendCount}</span>`;
+
+  const head = document.createElement("div");
+  head.className = "list-group-head";
+  head.innerHTML = `
+    <span class="list-group-title">${icono} ${escapeHtml(titulo)}${!esUnicoNodo ? ` <span class="list-group-count">(${filas.length})</span>` : ""}</span>
+    <span class="list-group-meta">${metaHtml}</span>
+  `;
+  card.appendChild(head);
+
+  const cols = document.createElement("div");
+  cols.className = "list-group-cols";
+  cols.innerHTML = `<span>Elemento</span><span>Vistas</span><span class="text-right">Nodo</span>`;
+  card.appendChild(cols);
+
+  filas.forEach(f => card.appendChild(crearElementoFilaListado(f, false)));
+  return card;
+}
+
 function renderListadoExcel() {
   const cont = document.getElementById("contenedorListadoExcel");
   const resumenEl = document.getElementById("resumenGlobalListado");
   const headEl = document.getElementById("excelHeadRow");
   const filtrosBar = document.getElementById("filtrosCercanasBar");
+  const tableWrap = cont ? cont.closest(".excel-table-wrap") : null;
   if (!cont) return;
+
+  if (tableWrap) tableWrap.classList.remove("sectioned-mode");
 
   const todas = construirFilasListadoPueblo(APP_DATA.listado.pueblo);
   const totalGlobal = todas.length;
@@ -4256,7 +4264,7 @@ function renderListadoExcel() {
     return;
   }
 
-  // NIVEL 3: DENTRO DEL NODO (TODO DESPLEGADO: 1º Nodo N-XX, 2º Empalmes R.D., 3º CTOs)
+  // NIVEL 3: DENTRO DEL NODO (3 TARJETAS INDEPENDIENTES CON SEPARACIÓN Y COLOR PROPIO)
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
@@ -4273,50 +4281,44 @@ function renderListadoExcel() {
     .filter(x => x.tipo === "CTO" && pasaFiltroEstado(x))
     .sort((a, b) => a.numCaja - b.numCaja);
 
-  const hayFilas = mostrarNodo || empNodo.length > 0 || ctoNodo.length > 0;
-  if (headEl) headEl.style.display = hayFilas ? "grid" : "none";
+  const okNodoTotal = nodoObj.items.filter(x => x.completo).length;
+  const pendNodoTotal = nodoObj.items.length - okNodoTotal;
+
+  if (tableWrap) tableWrap.classList.add("sectioned-mode");
+  if (headEl) headEl.style.display = "none";
   cont.innerHTML = "";
 
+  // Barra superior independiente del nodo
   const bar = document.createElement("div");
-  bar.className = "list-subbar";
+  bar.className = "list-subbar-standalone";
   bar.innerHTML = `
     <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-    <span class="text-[12.5px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
-    <span></span>
+    <span class="text-[13px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
+    <span class="text-[11px] font-mono"><span class="text-emerald-400 font-bold">🟢 ${okNodoTotal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendNodoTotal}</span></span>
   `;
   cont.appendChild(bar);
 
-  if (!hayFilas) {
+  if (!mostrarNodo && empNodo.length === 0 && ctoNodo.length === 0) {
     const empty = document.createElement("div");
-    empty.className = "text-center text-zinc-500 text-[12px] py-8";
+    empty.className = "list-group-card text-center text-zinc-500 text-[12px] py-8";
     empty.textContent = "Sin elementos con este filtro.";
     cont.appendChild(empty);
     return;
   }
 
-  // 1º Fila propia del Nodo (N-XX)
+  // 1ª Tarjeta (violeta): Nodo (N-XX)
   if (mostrarNodo) {
-    cont.appendChild(crearElementoFilaListado(filaPropioNodo, false));
+    cont.appendChild(crearTarjetaGrupoListado("group-nodo", "🏢", "Nodo", [filaPropioNodo], true));
   }
 
-  // 2º Bloque corto de Empalmes R.D. (se omite si no hay ninguno)
+  // 2ª Tarjeta (ámbar): Empalmes R.D. (se omite si el nodo no tiene empalmes)
   if (empNodo.length > 0) {
-    const secEmp = document.createElement("div");
-    secEmp.className = "list-section-divider";
-    secEmp.textContent = `Empalmes R.D. (${empNodo.length})`;
-    cont.appendChild(secEmp);
-    empNodo.forEach(f => cont.appendChild(crearElementoFilaListado(f, false)));
+    cont.appendChild(crearTarjetaGrupoListado("group-emp", "🔀", "Empalmes R.D.", empNodo, false));
   }
 
-  // 3º Listado completo de CTO's (con prefijo "CTO ")
+  // 3ª Tarjeta (azul): CTO's
   if (ctoNodo.length > 0) {
-    if (empNodo.length > 0 || mostrarNodo) {
-      const secCto = document.createElement("div");
-      secCto.className = "list-section-divider";
-      secCto.textContent = `CTO's (${ctoNodo.length})`;
-      cont.appendChild(secCto);
-    }
-    ctoNodo.forEach(f => cont.appendChild(crearElementoFilaListado(f, false)));
+    cont.appendChild(crearTarjetaGrupoListado("group-cto", "📦", "CTO's", ctoNodo, false));
   }
 }
 
@@ -4542,7 +4544,6 @@ async function confirmarAccionModalMover(modo) {
       await cargarRegistroDrivePueblo(false);
     }
 
-    // Refrescar tarjetas en Captura que tengan fotos ☁️ del origen o destino
     APP_DATA.cards.forEach(c => {
       if (
         (c.pueblo === ctx.puebloOrigen && c.codigo === ctx.codigoOrigen) ||
@@ -4581,7 +4582,6 @@ async function eliminarFotoDeDrive(fileId, pueblo, codigo) {
     await idbDelete("drive_thumbs", fileId);
     await actualizarCacheLocalElementoDrive(pueblo, codigo, res.elementoActualizado);
 
-    // Quitarla inmediatamente de cualquier tarjeta en Captura que la tuviera como ☁️
     let cambioCaptura = false;
     APP_DATA.cards.forEach(c => {
       if (Array.isArray(c.cloudFotos) && c.cloudFotos.some(cf => cf.fileId === fileId)) {
@@ -4591,7 +4591,6 @@ async function eliminarFotoDeDrive(fileId, pueblo, codigo) {
     });
     if (cambioCaptura) await guardarSesionYRender();
 
-    // Si estaba abierto el modal Ver fotos del Mapa, refrescarlo
     const fm = document.getElementById("fotosDriveModal");
     if (fm && fm.style.display === "flex" && _fotosDriveModalCtx.codigo === codigo) {
       window.abrirModalFotosDrive(pueblo, codigo, _fotosDriveModalCtx.tipo);
