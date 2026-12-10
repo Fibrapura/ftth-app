@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.4 — MAPA-DXF.JS
-// Mapa (CTO círculo "CTO XX-XX", Nodo/Empalme cuadrado, PNOA IGN, botón 🎯)
-// y Compilador .DXF streaming 4 MB (1+ GB, ANSI/UTF-8, NODO29 y CTO 99-999)
+// FTTH STUDIO PRO v4.5 — MAPA-DXF.JS
+// Marcadores diferenciados (Cuadrado recto N / E, Círculo CTO con F/R/A/P),
+// Compilador .DXF streaming 4 MB (1+ GB) con extractor F/R/A/P y popup limpio
 // ============================================================================
 
 let _leafletMap = null;
@@ -142,11 +142,11 @@ function centrarMapaEnMiUbicacion() {
   }
 
   if (!navigator.geolocation) {
-    mostrarToast("GPS no disponible en este dispositivo");
+    mostrarToast("GPS no disponible");
     return;
   }
 
-  mostrarToast("Buscando tu ubicación...");
+  mostrarToast("Buscando ubicación...");
   navigator.geolocation.getCurrentPosition(
     pos => {
       if (typeof aplicarPosicionGpsVivo === "function") aplicarPosicionGpsVivo(pos, true);
@@ -158,7 +158,7 @@ function centrarMapaEnMiUbicacion() {
           if (typeof aplicarPosicionGpsVivo === "function") aplicarPosicionGpsVivo(pos2, false);
           centrarEn(pos2.coords.latitude, pos2.coords.longitude, pos2.coords.accuracy);
         },
-        () => mostrarToast("No se pudo obtener tu ubicación. Revisa el permiso GPS del navegador.", 3500),
+        () => mostrarToast("Sin señal GPS. Revisa el permiso de ubicación.", 3200),
         { enableHighAccuracy: false, timeout: 8500, maximumAge: 60000 }
       );
     },
@@ -237,6 +237,47 @@ async function asegurarRegistroDriveParaMapa(pueblo) {
   }
 }
 
+function construirIconoMarcadorMapa(item, esCompleto, zoom) {
+  const colorFill = esCompleto ? "#10b981" : "#f59e0b";
+  const colorStroke = esCompleto ? "#6ee7b7" : "#fde68a";
+  const big = zoom >= 17;
+
+  if (item.tipo === "NODO") {
+    const sz = big ? 23 : 19;
+    const fz = big ? 13 : 11;
+    return L.divIcon({
+      className: "ftth-marker-wrap",
+      html: `<div style="width:${sz}px;height:${sz}px;background:${colorFill};border:2.2px solid ${colorStroke};border-radius:0;display:flex;align-items:center;justify-content:center;color:#09090b;font-family:'JetBrains Mono',sans-serif;font-weight:900;font-size:${fz}px;line-height:1;box-shadow:0 2px 7px rgba(0,0,0,0.82);">N</div>`,
+      iconSize: [sz, sz],
+      iconAnchor: [sz / 2, sz / 2]
+    });
+  }
+
+  if (item.tipo === "EMPALME_RD" || item.tipo === "EMPALME_RA") {
+    const sz = big ? 20 : 17;
+    const fz = big ? 12 : 10;
+    return L.divIcon({
+      className: "ftth-marker-wrap",
+      html: `<div style="width:${sz}px;height:${sz}px;background:${colorFill};border:2.2px solid ${colorStroke};border-radius:0;display:flex;align-items:center;justify-content:center;color:#09090b;font-family:'JetBrains Mono',sans-serif;font-weight:900;font-size:${fz}px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,0.82);">E</div>`,
+      iconSize: [sz, sz],
+      iconAnchor: [sz / 2, sz / 2]
+    });
+  }
+
+  // CTO: círculo limpio con letra F/R/A/P solo si el emplazamiento existe en el plano
+  const emp = ["F", "R", "A", "P"].includes(String(item.emp || "").toUpperCase())
+    ? String(item.emp).toUpperCase()
+    : "";
+  const sz = emp ? (big ? 21 : 18) : (big ? 18 : 14);
+  const fz = big ? 11.5 : 10;
+  return L.divIcon({
+    className: "ftth-marker-wrap",
+    html: `<div style="width:${sz}px;height:${sz}px;background:${colorFill};border:2.2px solid ${colorStroke};border-radius:9999px;display:flex;align-items:center;justify-content:center;color:#09090b;font-family:'JetBrains Mono',sans-serif;font-weight:900;font-size:${fz}px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,0.82);">${emp}</div>`,
+    iconSize: [sz, sz],
+    iconAnchor: [sz / 2, sz / 2]
+  });
+}
+
 function refrescarMarcadoresMapa() {
   if (!_leafletMap || !_markersLayer) return;
   const center = _leafletMap.getCenter();
@@ -263,6 +304,7 @@ function refrescarMarcadoresMapa() {
           lng: pt.lng,
           tipo: pt.tipo || "CTO",
           nodo: pt.nodo || "",
+          emp: pt.emp || "",
           dist
         });
       }
@@ -283,35 +325,19 @@ function refrescarMarcadoresMapa() {
     const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
     const esCompleto = Boolean(est && est.completo);
 
-    const colorFill = esCompleto ? "#10b981" : "#f59e0b";
-    const colorStroke = esCompleto ? "#6ee7b7" : "#fde68a";
     const labelClass = esCompleto ? "ftth-map-label ok" : "ftth-map-label pend";
     const labelVisible = formatearCodigoVisible(item.tipo, item.codigo);
+    const icon = construirIconoMarcadorMapa(item, esCompleto, zoom);
 
-    let marker;
-    if (item.tipo === "CTO") {
-      marker = L.circleMarker([item.lat, item.lng], {
-        radius: zoom >= 17 ? 9 : 7,
-        color: colorStroke,
-        weight: 2.2,
-        fillColor: colorFill,
-        fillOpacity: 0.92
-      });
-    } else {
-      const sz = zoom >= 17 ? 16 : 13;
-      const sqIcon = L.divIcon({
-        className: "ftth-sq-wrap",
-        html: `<div style="width:${sz}px;height:${sz}px;background:${colorFill};border:2.2px solid ${colorStroke};border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,0.75);"></div>`,
-        iconSize: [sz, sz],
-        iconAnchor: [sz / 2, sz / 2]
-      });
-      marker = L.marker([item.lat, item.lng], { icon: sqIcon });
-    }
+    const marker = L.marker([item.lat, item.lng], {
+      icon,
+      zIndexOffset: item.tipo === "NODO" ? 300 : (item.tipo === "CTO" ? 100 : 200)
+    });
 
     marker.bindTooltip(labelVisible, {
       permanent: mostrarEtiquetaFija,
       direction: "top",
-      offset: [0, -9],
+      offset: [0, -11],
       className: labelClass
     });
 
@@ -335,10 +361,10 @@ function abrirPopupMapaElemento(item) {
   if (esCompleto) {
     estadoTxt = `🟢 Completo (${est.hechas}/${est.total})`;
   } else if (tieneAlgunaFoto) {
-    estadoTxt = `🟠 Pendiente (${est.hechas}/${est.total} · Faltan: ${(est.faltan || []).join(", ")})`;
+    estadoTxt = `🟠 ${textoFaltanVistas(est.faltan)} (${est.hechas}/${est.total})`;
   } else {
     const req = item.tipo === "CTO" ? 4 : 2;
-    estadoTxt = `🟠 Sin fotos en Drive (0/${req})`;
+    estadoTxt = `🟠 Sin fotos todavía (0/${req})`;
   }
 
   let distTxt = "";
@@ -347,7 +373,9 @@ function abrirPopupMapaElemento(item) {
     distTxt = ` · ${formatearDistanciaHumana(d)}`;
   }
 
-  document.getElementById("mpTitulo").textContent = formatearTituloElemento(item.tipo, item.codigo);
+  const empTxt = item.tipo === "CTO" ? etiquetaEmplazamiento(item.emp) : "";
+  const tituloBase = formatearTituloElemento(item.tipo, item.codigo);
+  document.getElementById("mpTitulo").textContent = empTxt ? `${tituloBase} · ${empTxt}` : tituloBase;
   document.getElementById("mpSubtitulo").textContent = `${item.pueblo}${distTxt} · ${estadoTxt}`;
 
   const btnMaps = document.getElementById("mpBtnMaps");
@@ -361,7 +389,7 @@ function abrirPopupMapaElemento(item) {
   };
 
   const btnUsar = document.getElementById("mpBtnUsar");
-  btnUsar.textContent = tieneAlgunaFoto ? "📸 Completar" : "📸 Hacer fotos";
+  btnUsar.textContent = tieneAlgunaFoto ? "📸 Añadir más fotos" : "📸 Añadir fotos";
   btnUsar.onclick = () => {
     cerrarPopupMapa();
     if (typeof window.iniciarCompletarElemento === "function") {
@@ -388,7 +416,6 @@ function parsearCodigoFlexibleMapa(texto) {
   const clean = normTexto(texto).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
   const pad2 = n => String(n).padStart(2, "0");
 
-  // "cto 3 2" o "3 2" -> "03-02"
   let m = clean.match(/^(?:CTO\s+)?(\d{1,2})\s+(\d{1,3})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -396,7 +423,6 @@ function parsearCodigoFlexibleMapa(texto) {
       return `${pad2(n1)}-${n2 < 100 ? pad2(n2) : String(n2)}`;
     }
   }
-  // "0302" o "03145" -> "03-02" / "03-145"
   m = clean.match(/^(?:CTO\s*)?(\d{2})(\d{2,3})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -404,19 +430,16 @@ function parsearCodigoFlexibleMapa(texto) {
       return `${m[1]}-${n2 < 100 ? pad2(n2) : String(n2)}`;
     }
   }
-  // "nodo 5" / "n 5" / "n05" / "n5" -> "N-05"
   m = clean.match(/^(?:NODO|N)\s*(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]);
     if (n1 >= 1 && n1 <= 99) return `N-${pad2(n1)}`;
   }
-  // "e 24 2" / "empalme 24 2" -> "E-24-02"
   m = clean.match(/^(?:EMPALME\s*RD?|E)\s+(\d{1,2})\s+(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return `E-${pad2(n1)}-${pad2(n2)}`;
   }
-  // "e vpla 1" -> "E-VPLA-01"
   m = clean.match(/^(?:EMPALME\s*RA?|E)\s+([A-Z]{3,4})\s+(\d{1,2})$/);
   if (m && obtenerPrefijosDxfSeguro().includes(m[1])) {
     const n2 = Number(m[2]);
@@ -467,14 +490,14 @@ async function buscarDireccionEnMapa() {
       inp.blur();
       mostrarToast("Ubicación encontrada");
     } else {
-      mostrarToast("No se encontró ese elemento ni dirección");
+      mostrarToast("Sin resultados");
     }
   } catch (_) {
     mostrarToast("Error buscando dirección");
   }
 }
 
-// ==================== COMPILADOR .DXF STREAMING SEGURO (1+ GB, HUSO 30N -> WGS84) ====================
+// ==================== COMPILADOR .DXF STREAMING (1+ GB + EMPLAZAMIENTO F/R/A/P) ====================
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
@@ -549,18 +572,44 @@ function limpiarTextoMtextDxf(raw) {
 
 const CAPAS_IGNORAR_DXF = [
   "CATASTRO", "CALLE", "CALLEJERO", "PORTAL", "PARCELA", "MANZANA",
-  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "FACHADA", "NUMERACION", "LABELS"
+  "CARRETERA", "VIAL", "EDIFIC", "TOPO", "CARTO", "NUMERACION", "LABELS"
 ];
 
 function esCapaCartograficaIgnorada(layerName) {
   if (!layerName) return false;
   const up = normTexto(layerName).toUpperCase();
+  // Permitir explícitamente capas de CTO aunque contengan "FACHADA" (ej. "CTO FACHADA")
+  if (up.includes("CTO") || up.includes("CAJA") || up.includes("R.D") || up.includes("RD")) return false;
+  if (up.includes("FACHADA")) return true;
   return CAPAS_IGNORAR_DXF.some(k => up.includes(k));
 }
 
-// Parser tolerante y seguro para .DXF:
-// Acepta NODO29, NODO 29, NODO-5, N-5, N05, CTO 3 2, CTO17-37, 20-2, 3-02, E24-2, E-VPLA-2, EMPALME VPLA 2...
-// Sigue rechazando notas de fibra (# 1-4, 1-8), fechas (06-10-26) y carreteras (N-332).
+function deducirEmplazamientoDesdeNombre(rawStr, permitirSufijoLetra) {
+  if (!rawStr) return "";
+  const up = normTexto(rawStr).toUpperCase();
+  if (up.includes("FACHADA") || up.includes("FACHA") || /\bFACH\b/.test(up)) return "F";
+  if (up.includes("REGISTRO") || up.includes("RITI") || up.includes("RITU") || up.includes("INTERIOR") || /\bREG\b/.test(up)) return "R";
+  if (up.includes("ARQUETA") || up.includes("CAMARA") || up.includes("SUBTERR") || /\bARQ\b/.test(up)) return "A";
+  if (up.includes("POSTE") || up.includes("APOYO") || up.includes("AEREO") || /\bPOST\b/.test(up)) return "P";
+
+  if (permitirSufijoLetra) {
+    // Ej: "CTO_F", "CTO-P", "CTO R", "SIMB_CTO_A"
+    const m = up.match(/(?:CTO|CAJA)[_\s-]+([FRAP])(?:\b|$)/);
+    if (m) return m[1];
+  }
+  return "";
+}
+
+function deducirEmplazamientoDesdeTextoSuelto(textoRaw) {
+  const t = normTexto(textoRaw).toUpperCase().replace(/[^A-Z]/g, "");
+  if (t === "F" || t === "R" || t === "A" || t === "P") return t;
+  if (t === "FACHADA") return "F";
+  if (t === "REGISTRO") return "R";
+  if (t === "ARQUETA") return "A";
+  if (t === "POSTE") return "P";
+  return "";
+}
+
 function normalizarCodigoDxfTolerante(raw) {
   if (!raw) return null;
   const limpio = String(raw)
@@ -570,7 +619,7 @@ function normalizarCodigoDxfTolerante(raw) {
   const pad2 = n => String(n).padStart(2, "0");
   const prefijos = obtenerPrefijosDxfSeguro();
 
-  // 1) Empalme RA: E-AGUI-01, E-AGUI-1, EAGUI01, E AGUI 1, EMPALME AGUI 2
+  // 1) Empalme RA
   let m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?A\.?)?[\s-]+|E[\s-]*)([A-Z]{3,4})[\s-]*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && prefijos.includes(m[1])) {
     const n2 = Number(m[2]);
@@ -579,7 +628,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 2) Empalme RD: E-24-02, E-24-2, E24-02, E 24 2, EMPALME 24-2, EMPALME RD 24 2
+  // 2) Empalme RD
   m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?D\.?)?[\s-]+|E[\s-]*)(\d{1,2})(?:\s*-\s*|\s+)(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -588,7 +637,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 3) Nodo: NODO29, NODO 29, NODO-5, N-05, N-5, N 5, N05, N29 (descarta N-332)
+  // 3) Nodo: NODO29, NODO 29, NODO-5, N-05, N-5, N 5, N05, N29
   m = padded.match(/(?:^|[^A-Z0-9-#])(?:NODO[\s-]*(\d{1,2})|N(?:\s*-\s*|\s+)(\d{1,2})|N(\d{2}))(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1] || m[2] || m[3]);
@@ -597,7 +646,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 4) CTO con palabra explícita: CTO 20-87, CTO20-87, CTO 3 2, CTO 20-145
+  // 4) CTO con palabra explícita
   m = padded.match(/(?:^|[^A-Z0-9-#])CTO[\s-]*(\d{1,2})(?:\s*-\s*|\s+)(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -607,7 +656,7 @@ function normalizarCodigoDxfTolerante(raw) {
     }
   }
 
-  // 5) CTO sin prefijo: 20-02, 20-2, 3-02, 20-145 (exige al menos un bloque de 2+ dígitos para no leer fibras 1-4 / 1-8)
+  // 5) CTO sin prefijo (al menos un bloque de 2+ dígitos)
   m = padded.match(/(?:^|[^A-Z0-9-#])(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -686,6 +735,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let esperandoNombreSeccion = false;
   let entTipo = "";
   let entLayer = "";
+  let entBlockName = "";
   let entTextParts = [];
   let x10 = null, y20 = null, x11 = null, y21 = null;
 
@@ -695,8 +745,38 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   let textosFueraRango = 0;
   let muestraCoordFuera = null;
 
+  // Para cruzar emplazamiento F/R/A/P de CTOs sin penalizar memoria en planos 1+ GB
+  const ctosArchivo = [];
+  const pistasEmpGrid = new Map();
+  const CELL = 0.00025; // ~25 m
+
+  function anadirPistaEmp(lat, lng, emp, prioridad) {
+    const cx = Math.floor(lat / CELL);
+    const cy = Math.floor(lng / CELL);
+    const key = `${cx},${cy}`;
+    let arr = pistasEmpGrid.get(key);
+    if (!arr) { arr = []; pistasEmpGrid.set(key, arr); }
+    arr.push({ lat, lng, emp, prioridad });
+  }
+
   function procesarEntidadActual() {
-    if (!entTipo || !entTextParts.length) return;
+    if (!entTipo) return;
+
+    // 1) Bloques INSERT que representen símbolos de CTO (F/R/A/P)
+    if (entTipo === "INSERT") {
+      if (esCapaCartograficaIgnorada(entLayer)) return;
+      const empBloque =
+        deducirEmplazamientoDesdeNombre(entBlockName, true) ||
+        deducirEmplazamientoDesdeNombre(entLayer, true);
+      if (!empBloque) return;
+
+      const wgsB = convertirCoordsDxfAWgs84(x10, y20);
+      if (wgsB) anadirPistaEmp(wgsB.lat, wgsB.lng, empBloque, 2);
+      return;
+    }
+
+    // 2) Textos (TEXT / MTEXT / ATTRIB)
+    if (!entTextParts.length) return;
     if (entTipo !== "TEXT" && entTipo !== "MTEXT" && entTipo !== "ATTRIB") return;
     totalTextosEntities++;
     if (esCapaCartograficaIgnorada(entLayer)) return;
@@ -715,7 +795,16 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       return;
     }
 
+    // ¿Es una letra suelta F/R/A/P dentro del símbolo de CTO?
+    const empSuelto = deducirEmplazamientoDesdeTextoSuelto(textoCompleto);
+    if (empSuelto) {
+      anadirPistaEmp(wgs.lat, wgs.lng, empSuelto, 1);
+      return;
+    }
+
+    const empCapa = deducirEmplazamientoDesdeNombre(entLayer, true);
     const trozos = textoCompleto.split(/[\n,;]+/).map(s => s.trim()).filter(Boolean);
+
     for (let t = 0; t < trozos.length; t++) {
       const trozo = trozos[t];
       const info = normalizarCodigoDxfTolerante(trozo);
@@ -728,9 +817,16 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
           numNodo: info.numNodo,
           numCaja: info.numCaja
         };
+        if (info.tipo === "CTO" && empCapa) {
+          ptObj.emp = empCapa;
+        }
         const puebloDest = puebloFijo || resolverPuebloDePuntoDxf(nombreArchivo, info.codigo, { ...ptObj, layer: entLayer });
         if (!porPuebloSalida[puebloDest]) porPuebloSalida[puebloDest] = {};
         porPuebloSalida[puebloDest][info.codigo] = ptObj;
+
+        if (info.tipo === "CTO") {
+          ctosArchivo.push(ptObj);
+        }
       } else if (pareceCodigoFtthMalFormado(trozo)) {
         const capaTag = entLayer ? `[${entLayer}] ` : "";
         const keyDesc = `${nombreArchivo} -> ${capaTag}"${trozo}"`;
@@ -765,6 +861,7 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       procesarEntidadActual();
       entTipo = val.toUpperCase();
       entLayer = "";
+      entBlockName = "";
       entTextParts = [];
       x10 = null; y20 = null; x11 = null; y21 = null;
     } else if (entTipo === "TEXT" || entTipo === "MTEXT" || entTipo === "ATTRIB") {
@@ -774,6 +871,11 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
       else if (code === "20") y20 = parseFloat(val);
       else if (code === "11") x11 = parseFloat(val);
       else if (code === "21") y21 = parseFloat(val);
+    } else if (entTipo === "INSERT") {
+      if (code === "8") entLayer = val;
+      else if (code === "2") entBlockName = val;
+      else if (code === "10") x10 = parseFloat(val);
+      else if (code === "20") y20 = parseFloat(val);
     }
   }
 
@@ -830,6 +932,41 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   if (sobrante.trim() !== "") alimentarLinea(sobrante);
   if (enSeccionEntities) procesarEntidadActual();
 
+  // Cruce espacial rápido (rejilla ~25 m) para asignar F/R/A/P a CTOs que aún no lo tengan por capa
+  if (pistasEmpGrid.size > 0 && ctosArchivo.length > 0) {
+    for (let i = 0; i < ctosArchivo.length; i++) {
+      const cto = ctosArchivo[i];
+      if (cto.emp) continue;
+
+      const cx = Math.floor(cto.lat / CELL);
+      const cy = Math.floor(cto.lng / CELL);
+      let mejorEmp = "";
+      let mejorScore = Infinity;
+
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          const lista = pistasEmpGrid.get(`${cx + dx},${cy + dy}`);
+          if (!lista) continue;
+          for (let k = 0; k < lista.length; k++) {
+            const p = lista[k];
+            const dist = distanciaMetros(cto.lat, cto.lng, p.lat, p.lng);
+            const maxR = p.prioridad === 1 ? 8 : 12;
+            if (dist <= maxR) {
+              // Priorizar letra suelta muy pegada o bloque INSERT exacto
+              const score = dist + (p.prioridad === 2 ? 1.5 : 0);
+              if (score < mejorScore) {
+                mejorScore = score;
+                mejorEmp = p.emp;
+              }
+            }
+          }
+        }
+      }
+
+      if (mejorEmp) cto.emp = mejorEmp;
+    }
+  }
+
   return {
     descartados,
     diagnostico: { totalTextosEntities, textosFueraRango, muestraCoordFuera }
@@ -850,6 +987,7 @@ async function compilarArchivosDxfSeleccionados(event) {
   const porPueblo = {};
   const todosDescartados = [];
   let totalValidos = 0;
+  let totalConEmp = 0;
   let diagTextos = 0;
   let diagFuera = 0;
   let diagMuestra = null;
@@ -870,13 +1008,17 @@ async function compilarArchivosDxfSeleccionados(event) {
     }
 
     Object.keys(porPueblo).forEach(p => {
-      totalValidos += Object.keys(porPueblo[p]).length;
+      const mapa = porPueblo[p];
+      Object.keys(mapa).forEach(c => {
+        totalValidos++;
+        if (mapa[c] && mapa[c].emp) totalConEmp++;
+      });
     });
 
     if (todosDescartados.length > 0) {
       descBox.style.display = "block";
       descBox.innerHTML =
-        `<div class="font-bold text-amber-300 mb-1">⚠️ ${todosDescartados.length} rotulación(es) descartada(s):</div>` +
+        `<div class="font-bold text-amber-300 mb-1">⚠️ ${plural(todosDescartados.length, "rotulación descartada", "rotulaciones descartadas")}:</div>` +
         todosDescartados.slice(0, 60).map(d => `<div>• ${escapeHtml(d)}</div>`).join("");
     }
 
@@ -884,15 +1026,16 @@ async function compilarArchivosDxfSeleccionados(event) {
       estadoEl.style.color = "#f87171";
       let detalle = "";
       if (diagTextos === 0) {
-        detalle = " (0 textos en ENTITIES: revisa si las etiquetas están dentro de bloques o si el archivo está vacío).";
+        detalle = " (0 textos en ENTITIES).";
       } else if (diagFuera > 0) {
-        detalle = ` (leídos ${diagTextos} textos, pero ${diagFuera} fuera de UTM 30N; ej. ${diagMuestra || "coordenadas locales"}).`;
+        detalle = ` (${diagTextos} textos leídos, ${diagFuera} fuera de UTM 30N; ej. ${diagMuestra || "coordenadas locales"}).`;
       }
-      estadoEl.textContent = "No se encontró ningún elemento válido (N-XX, CTO XX-XX/XXX, E-XX-XX, E-PREF-XX) en UTM 30N" + detalle;
+      estadoEl.textContent = "Sin elementos válidos en UTM 30N" + detalle;
       return;
     }
 
-    estadoEl.textContent = `Subiendo ${totalValidos} elemento(s) repartidos en ${Object.keys(porPueblo).length} pueblo(s) a Drive...`;
+    const numPueblos = Object.keys(porPueblo).length;
+    estadoEl.textContent = `Guardando ${plural(totalValidos, "elemento", "elementos")} en ${plural(numPueblos, "pueblo", "pueblos")}...`;
 
     const res = await apiPost({
       action: "guardarDiccionarioGpsMasivo",
@@ -902,16 +1045,17 @@ async function compilarArchivosDxfSeleccionados(event) {
     }, 60000);
 
     if (!res || !res.ok) {
-      throw new Error(res?.mensaje || res?.error || "Error guardando diccionario en Drive.");
+      throw new Error(res?.mensaje || res?.error || "Error guardando coordenadas.");
     }
 
     await cargarDiccionarioGpsDesdeServidor(true);
     estadoEl.style.color = "#34d399";
-    estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos en: ${Object.keys(porPueblo).sort().join(", ")}.`;
-    mostrarToast(`Planos .DXF actualizados (${res.totalGuardados} puntos)`);
+    const sufEmp = totalConEmp > 0 ? ` (${totalConEmp} con F/R/A/P)` : "";
+    estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos${sufEmp} en: ${Object.keys(porPueblo).sort().join(", ")}.`;
+    mostrarToast(`Planos actualizados (${plural(res.totalGuardados, "punto", "puntos")})`);
   } catch (err) {
     estadoEl.style.color = "#f87171";
-    estadoEl.textContent = "❌ Error compilando .DXF: " + (err.message || err);
+    estadoEl.textContent = "❌ Error: " + (err.message || err);
   }
 }
 
@@ -928,7 +1072,7 @@ window.refrescarResumenAjustesDxf = function () {
     const fecha = FTTH_STATE.diccionarioGps.actualizado
       ? new Date(FTTH_STATE.diccionarioGps.actualizado).toLocaleString("es-ES")
       : "Sin datos";
-    resumenEl.textContent = `${claves.length} entrada(s) · ${total} elementos GPS · Act: ${fecha}`;
+    resumenEl.textContent = `${plural(claves.length, "pueblo", "pueblos")} · ${plural(total, "elemento", "elementos")} · ${fecha}`;
   }
 
   if (sel) {
@@ -953,7 +1097,7 @@ async function limpiarPuebloDxfSeleccionado() {
   const pueblo = sel ? sel.value : "";
   if (!pueblo) return;
 
-  if (!confirm(`¿Borrar todas las coordenadas .DXF guardadas de "${pueblo}"?\n(Tus fotos de Google Drive NO se borran).`)) {
+  if (!confirm(`¿Borrar las coordenadas .DXF de "${pueblo}"?`)) {
     return;
   }
 
@@ -971,7 +1115,7 @@ async function limpiarPuebloDxfSeleccionado() {
     await idbSet("meta", "diccionario_gps", FTTH_STATE.diccionarioGps);
     refrescarResumenAjustesDxf();
     if (_leafletMap && FTTH_STATE.tabActual === "mapa") refrescarMarcadoresMapa();
-    mostrarToast(`Limpiados ${res.borrados} elementos de ${pueblo}`);
+    mostrarToast(`Borrados ${plural(res.borrados, "elemento", "elementos")} de ${pueblo}`);
   } catch (err) {
     mostrarToast("Error: " + (err.message || err), 3500);
   }
