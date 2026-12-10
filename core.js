@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.7 — CORE.JS
-// Red (/exec), GPS compacto doble nivel, EXIF binario 256 KB, Parser flexible,
-// compresión doble en 1 sola pasada, Zoom con menú ⋮ y Atrás real
+// FTTH STUDIO PRO v4.8 — CORE.JS
+// Red (/exec), GPS con pausa en segundo plano + reactivación rápida,
+// LRU real en miniaturas Drive, compresión segura iOS, 6 emplazamientos A/F/R/P/G/T
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -47,7 +47,7 @@ window.FTTH_STATE = {
   pin: localStorage.getItem("ftth_pin") || "",
   pinAdminTemp: "",
   scriptUrl: localStorage.getItem("ftth_script_url") || DEFAULT_EXEC_URL,
-  tabActual: "rafaga",
+  tabActual: "caja",
   pueblosCatalogo: [...CATALOGO_PUEBLOS_BASE],
   diccionarioGps: { actualizado: null, porPueblo: {} },
   registrosDrivePorPueblo: {},
@@ -106,10 +106,12 @@ function textoFaltanVistas(faltanArr) {
 
 function etiquetaEmplazamiento(emp) {
   const k = String(emp || "").trim().toUpperCase();
-  if (k === "F") return "Fachada";
-  if (k === "R") return "Registro";
   if (k === "A") return "Arqueta";
+  if (k === "F") return "Fachada";
+  if (k === "R") return "Registro (ICT)";
   if (k === "P") return "Poste";
+  if (k === "G") return "Garaje";
+  if (k === "T") return "Tejado";
   return "";
 }
 
@@ -141,7 +143,6 @@ function normalizarCodigoStrict(raw) {
   const padded = " " + limpio.trim() + " ";
   const pad2 = n => String(n).padStart(2, "0");
 
-  // 1) Empalme RA: E-VPLA-01, E-VPLA-1, EVPLA01, E VPLA 2, EMPALME VPLA 2
   let m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?A\.?)?[\s-]+|E[\s-]*)([A-Z]{3,4})[\s-]*(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m && PREFIJOS_OFICIALES.includes(m[1])) {
     const n2 = Number(m[2]);
@@ -150,7 +151,6 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 2) Empalme RD: E-24-02, E-24-2, E24-02, E 24 2, EMPALME 24-2, EMPALME RD 24 02
   m = padded.match(/(?:^|[^A-Z0-9-#])(?:(?:EMPALME|EMP)(?:\s*R\.?D\.?)?[\s-]+|E[\s-]*)(\d{1,2})(?:\s*-\s*|\s+)(\d{1,2})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -159,7 +159,6 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 3) CTO con palabra explícita: CTO 17-37, CTO17-37, CTO 3-2, CTO 3 2, CTO 20-145
   m = padded.match(/(?:^|[^A-Z0-9-#])CTO[\s-]*(\d{1,2})(?:\s*-\s*|\s+)(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -169,7 +168,6 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 4) CTO sin prefijo: 17-37, 20-145, 13-1, 3-02 (exige al menos un bloque de 2+ dígitos)
   m = padded.match(/(?:^|[^A-Z0-9-#])(\d{1,2})\s*-\s*(\d{1,3})(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
@@ -179,7 +177,6 @@ function normalizarCodigoStrict(raw) {
     }
   }
 
-  // 5) Nodo: NODO29, NODO 29, NODO-5, N-05, N-5, N 5, N05, N29 (descarta N-332)
   m = padded.match(/(?:^|[^A-Z0-9-#])(?:NODO[\s-]*(\d{1,2})|N(?:\s*-\s*|\s+)(\d{1,2})|N(\d{2}))(?=$|[^A-Z0-9-])/);
   if (m) {
     const n1 = Number(m[1] || m[2] || m[3]);
@@ -332,7 +329,7 @@ function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
-// ==================== INDEXEDDB (FTTH_STUDIO_DB_V3) ====================
+// ==================== INDEXEDDB (FTTH_STUDIO_DB_V3 + LRU REAL MINIATURAS) ====================
 const IDB_NAME = "FTTH_STUDIO_DB_V3";
 const IDB_VERSION = 1;
 let _idbPromise = null;
@@ -395,17 +392,47 @@ async function idbDelete(storeName, key) {
   }
 }
 
+// LRU real para miniaturas Drive: guarda { data, ts } y purga las más antiguas
+async function idbGetDriveThumbLRU(fileId) {
+  const val = await idbGet("drive_thumbs", fileId);
+  if (!val) return "";
+  if (typeof val === "string") {
+    idbSet("drive_thumbs", fileId, { data: val, ts: Date.now() });
+    return val;
+  }
+  if (val && typeof val.data === "string") {
+    idbSet("drive_thumbs", fileId, { data: val.data, ts: Date.now() });
+    return val.data;
+  }
+  return "";
+}
+
+async function idbSetDriveThumbLRU(fileId, base64Data) {
+  if (!fileId || !base64Data) return;
+  await idbSet("drive_thumbs", fileId, { data: base64Data, ts: Date.now() });
+  idbPurgarDriveThumbsSiExcede(150);
+}
+
 async function idbPurgarDriveThumbsSiExcede(maxItems = 150) {
   try {
     const db = await idbInit();
     const tx = db.transaction("drive_thumbs", "readwrite");
     const store = tx.objectStore("drive_thumbs");
-    const req = store.getAllKeys();
-    req.onsuccess = () => {
-      const keys = req.result || [];
-      if (keys.length > maxItems) {
-        const sobran = keys.length - maxItems;
-        for (let i = 0; i < sobran; i++) store.delete(keys[i]);
+    const entries = [];
+    const cursorReq = store.openCursor();
+    cursorReq.onsuccess = e => {
+      const cur = e.target.result;
+      if (cur) {
+        const v = cur.value;
+        const ts = (v && typeof v === "object" && typeof v.ts === "number") ? v.ts : 0;
+        entries.push({ key: cur.key, ts });
+        cur.continue();
+      } else if (entries.length > maxItems) {
+        entries.sort((a, b) => a.ts - b.ts);
+        const sobran = entries.length - maxItems;
+        for (let i = 0; i < sobran; i++) {
+          store.delete(entries[i].key);
+        }
       }
     };
   } catch (_) {}
@@ -645,7 +672,7 @@ async function forzarRecargaPWA() {
   window.location.reload(true);
 }
 
-// ==================== EXIF (RESPALDO BINARIO 256 KB GPS + FECHA) Y COMPRESIÓN ====================
+// ==================== EXIF (RESPALDO BINARIO 256 KB GPS + FECHA) Y COMPRESIÓN SEGURA iOS ====================
 function parsearFechaExifAscii(str) {
   const m = String(str || "").trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if (!m) return null;
@@ -886,6 +913,14 @@ function distanciaHammingHex(h1, h2) {
   return dist;
 }
 
+function aplicarFiltroCanvasSeguro(ctx, filterStr) {
+  try {
+    if (ctx && "filter" in ctx) {
+      ctx.filter = filterStr;
+    }
+  } catch (_) {}
+}
+
 async function decodificarImagen(fileOrBlob) {
   if (typeof createImageBitmap === "function") {
     try {
@@ -902,7 +937,6 @@ async function decodificarImagen(fileOrBlob) {
   });
 }
 
-// Decodifica 1 sola vez y genera la copia de subida (1280px) + la de OCR (720px) + dHash + blurScore
 async function comprimirImagenDoble(fileOrBlob) {
   const dec = await decodificarImagen(fileOrBlob);
   try {
@@ -910,7 +944,6 @@ async function comprimirImagenDoble(fileOrBlob) {
     const srcH = dec.height;
     const maxSrc = Math.max(srcW, srcH) || 1;
 
-    // 1) Copia Drive (1280px)
     const rDrive = Math.min(1, 1280 / maxSrc);
     const wD = Math.max(1, Math.round(srcW * rDrive));
     const hD = Math.max(1, Math.round(srcH * rDrive));
@@ -920,10 +953,8 @@ async function comprimirImagenDoble(fileOrBlob) {
     const ctxD = cDrive.getContext("2d");
     ctxD.drawImage(dec.source, 0, 0, wD, hD);
 
-    // 2) Análisis nitidez y huella visual sobre la copia ya escalada (mucho más rápido)
     const analisis = analizarNitidezYHuellaCanvas(cDrive, wD, hD);
 
-    // 3) Copia OCR (720px) con ligero contraste desde cDrive
     const rOcr = Math.min(1, 720 / Math.max(wD, hD));
     const wO = Math.max(1, Math.round(wD * rOcr));
     const hO = Math.max(1, Math.round(hD * rOcr));
@@ -931,7 +962,7 @@ async function comprimirImagenDoble(fileOrBlob) {
     cOcr.width = wO;
     cOcr.height = hO;
     const ctxO = cOcr.getContext("2d");
-    ctxO.filter = "contrast(1.14) saturate(1.05)";
+    aplicarFiltroCanvasSeguro(ctxO, "contrast(1.14) saturate(1.05)");
     ctxO.drawImage(cDrive, 0, 0, wO, hO);
     const ocrBase64 = cOcr.toDataURL("image/jpeg", 0.68).split(",")[1] || "";
 
@@ -963,7 +994,7 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (mejorarContraste) ctx.filter = "contrast(1.16) saturate(1.06)";
+    if (mejorarContraste) aplicarFiltroCanvasSeguro(ctx, "contrast(1.16) saturate(1.06)");
     ctx.drawImage(dec.source, 0, 0, w, h);
 
     const analisis = mejorarContraste ? { blurScore: 999, dHash: "" } : analizarNitidezYHuellaCanvas(canvas, w, h);
@@ -986,7 +1017,7 @@ function blobToBase64(blob) {
   });
 }
 
-// ==================== GPS EN VIVO COMPACTO (DOBLE NIVEL RECUPERABLE) ====================
+// ==================== GPS EN VIVO CON PAUSA EN SEGUNDO PLANO Y REACTIVACIÓN RÁPIDA ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -1040,13 +1071,18 @@ function pedirLecturaRapidaRedGps() {
   );
 }
 
-function iniciarWatchAltaPrecisionGps() {
-  if (!navigator.geolocation || _gpsPermisoDenegado) return;
+function pausarGpsVivo() {
   clearTimeout(_gpsRetryTimer);
-  if (_gpsWatchId !== null) {
+  _gpsRetryTimer = null;
+  if (_gpsWatchId !== null && navigator.geolocation) {
     try { navigator.geolocation.clearWatch(_gpsWatchId); } catch (_) {}
     _gpsWatchId = null;
   }
+}
+
+function iniciarWatchAltaPrecisionGps() {
+  if (!navigator.geolocation || _gpsPermisoDenegado || document.hidden) return;
+  pausarGpsVivo();
 
   _gpsWatchId = navigator.geolocation.watchPosition(
     pos => aplicarPosicionGpsVivo(pos, true),
@@ -1089,11 +1125,12 @@ function iniciarGpsVivo() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && navigator.geolocation && !_gpsPermisoDenegado) {
-    if (!FTTH_STATE.gpsLive.ok || (Date.now() - FTTH_STATE.gpsLive.ts) > 30000) {
-      pedirLecturaRapidaRedGps();
-      iniciarWatchAltaPrecisionGps();
-    }
+  if (document.hidden) {
+    pausarGpsVivo();
+  } else if (navigator.geolocation && !_gpsPermisoDenegado) {
+    // Reactivación inmediata con lectura rápida para Mapa y Más cercanas
+    pedirLecturaRapidaRedGps();
+    iniciarWatchAltaPrecisionGps();
   }
 });
 
@@ -1525,6 +1562,11 @@ document.addEventListener("keydown", e => {
     else if (e.key === "+" || e.key === "=") { FTTH_STATE.zoom.scale *= 1.25; aplicarTransformZoom(); }
     else if (e.key === "-") { FTTH_STATE.zoom.scale *= 0.8; aplicarTransformZoom(); }
     else if (e.key === "0") resetZoomView();
+    return;
+  }
+
+  if (e.key === "Escape") {
+    window.handleAndroidBack(false);
   }
 });
 
@@ -1594,7 +1636,7 @@ window.handleAndroidBack = function (desdePopstate) {
   return "EXIT";
 };
 
-// ==================== DETECCIÓN DE CONEXIÓN Y SERVICE WORKER ====================
+// ==================== CONEXIÓN Y SERVICE WORKER (AVISO DE ACTUALIZACIÓN) ====================
 window.addEventListener("online", () => {
   FTTH_STATE.online = true;
   actualizarBadgeConexion("Ajustes", true);
@@ -1609,5 +1651,10 @@ window.addEventListener("offline", () => {
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+  navigator.serviceWorker.addEventListener("message", ev => {
+    if (ev && ev.data && ev.data.type === "FTTH_SW_UPDATED") {
+      mostrarToast("🔄 Nueva versión lista · Pulsa Actualizar app en Ajustes", 4500);
+    }
   });
 }
