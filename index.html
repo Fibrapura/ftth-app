@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=4.8" />
+  <link rel="stylesheet" href="./styles.css?v=4.9" />
 </head>
 <body>
 
@@ -260,7 +260,7 @@
       <span>Copias (<span id="contadorHistorial" class="font-mono">0</span>)</span>
     </button>
 
-    <div class="flex gap-1.5 items-center">
+    <div class="flex gap-2 items-center">
       <button type="button" id="btnRestaurarEscondido" class="util-pill !text-red-300 !border-red-500/35 !bg-red-500/10" style="display:none;" onclick="event.stopPropagation(); pedirConfirmacionRestaurarPagina()">
         ↺ Vaciar caja
       </button>
@@ -271,16 +271,26 @@
     </div>
   </div>
 
-  <!-- 4 PESTAÑAS PRINCIPALES -->
-  <div class="tabs-4">
-    <div class="tab active" id="tabCaja" onclick="cambiarTab('caja')">📷 Caja</div>
-    <div class="tab" id="tabLotes" onclick="cambiarTab('lotes')">
-      <span>🗂️ Lotes</span>
+  <!-- NAVEGACIÓN PRINCIPAL (INFERIOR FIJA EN MÓVIL · SUPERIOR EN PC) -->
+  <nav id="appNavBar" class="app-nav" aria-label="Navegación principal">
+    <button type="button" class="nav-item active" id="tabCaja" onclick="cambiarTab('caja')">
+      <span class="nav-ico">📷</span>
+      <span class="nav-lbl">Caja</span>
+    </button>
+    <button type="button" class="nav-item" id="tabLotes" onclick="cambiarTab('lotes')">
+      <span class="nav-ico">🗂️</span>
+      <span class="nav-lbl">Lotes</span>
       <span id="badgeLotesCount" class="tab-badge" style="display:none;">0</span>
-    </div>
-    <div class="tab" id="tabMapa" onclick="cambiarTab('mapa')">📍 Mapa</div>
-    <div class="tab" id="tabListado" onclick="cambiarTab('listado')">📋 Listado</div>
-  </div>
+    </button>
+    <button type="button" class="nav-item" id="tabMapa" onclick="cambiarTab('mapa')">
+      <span class="nav-ico">📍</span>
+      <span class="nav-lbl">Mapa</span>
+    </button>
+    <button type="button" class="nav-item" id="tabListado" onclick="cambiarTab('listado')">
+      <span class="nav-ico">📋</span>
+      <span class="nav-lbl">Listado</span>
+    </button>
+  </nav>
 
   <!-- BANNER COLA OFFLINE / PROGRESO SUBIDA GLOBAL -->
   <div id="bannerColaOffline" style="display:none;" class="offline-queue-banner">
@@ -292,7 +302,7 @@
     </button>
   </div>
 
-  <div id="barraProgresoSubida" style="display:none;" class="upload-progress-box mb-2.5">
+  <div id="barraProgresoSubida" style="display:none;" class="upload-progress-box mb-3">
     <div class="flex justify-between items-center text-[12px] font-bold text-sky-300">
       <span id="textoProgresoSubida">Subiendo...</span>
       <span id="pctProgresoSubida" class="font-mono">0%</span>
@@ -302,14 +312,14 @@
     </div>
   </div>
 
-  <!-- ==================== PESTAÑA 1: CAJA (1 SOLA CAJA EN DIRECTO) ==================== -->
+  <!-- ==================== PESTAÑA 1: CAJA ==================== -->
   <div id="vistaCaja" class="box">
-    <div class="flex justify-between items-center mb-2 px-1 min-h-[18px]">
-      <span id="gpsLivePill" class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400 font-mono">
+    <div class="flex justify-between items-center mb-2.5 px-1 min-h-[18px]">
+      <span id="gpsLivePill" class="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-400 font-mono">
         <span id="gpsLiveDot" class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>
         <span id="gpsLiveText">Sin GPS</span>
       </span>
-      <span id="ocrStatusHintCaja" class="text-[10.5px] font-mono text-sky-400"></span>
+      <span id="ocrStatusHintCaja" class="text-[11px] font-mono text-sky-400"></span>
     </div>
 
     <div id="cam4GridCaja" class="cam-4-grid">
@@ -347,18 +357,18 @@
     </button>
   </div>
 
-  <!-- ==================== PESTAÑA 2: LOTES (VARIAS CAJAS DESDE GALERÍA) ==================== -->
+  <!-- ==================== PESTAÑA 2: LOTES ==================== -->
   <div id="vistaLotes" class="box" style="display:none;">
-    <div class="flex justify-between items-center mb-2 px-1 min-h-[18px]">
-      <span class="text-[11px] font-semibold text-zinc-400">Agrupación automática por hora, GPS y OCR</span>
-      <span id="ocrStatusHintLotes" class="text-[10.5px] font-mono text-sky-400"></span>
+    <div class="flex justify-between items-center mb-2.5 px-1 min-h-[18px]">
+      <span class="text-[11.5px] font-semibold text-zinc-400">Agrupación automática por hora, GPS y OCR</span>
+      <span id="ocrStatusHintLotes" class="text-[11px] font-mono text-sky-400"></span>
     </div>
 
     <button type="button" class="btn-gal-wide" onclick="abrirPaqueteFotos()">
       🖼️ Seleccionar varias fotos
     </button>
 
-    <div id="bannerPuebloEnBloque" style="display:none;" class="mt-2.5 bg-amber-500/10 border border-amber-500/40 rounded-xl px-3 py-2 flex justify-between items-center gap-2 relative">
+    <div id="bannerPuebloEnBloque" style="display:none;" class="mt-3 bg-amber-500/10 border border-amber-500/40 rounded-xl px-3 py-2.5 flex justify-between items-center gap-2 relative">
       <span class="text-[11.5px] font-semibold text-amber-200">⚠️ Varias cajas sin GPS</span>
       <div class="relative">
         <button type="button" class="small-btn !bg-sky-600 !text-white !border-none !font-bold" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
@@ -375,38 +385,36 @@
     </button>
   </div>
 
-  <!-- ==================== PESTAÑA 3: MAPA A PANTALLA COMPLETA ==================== -->
+  <!-- ==================== PESTAÑA 3: MAPA ==================== -->
   <div id="vistaMapa" style="display:none;">
     <div class="map-fullscreen-wrap">
       <div id="mapaCercanos" style="height:100%; width:100%;"></div>
 
       <div class="map-top-search">
-        <input type="text" id="mapaBuscarInput" placeholder="🔍 Calle o código (ej. CTO 17-37)..." onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
-        <button type="button" class="small-btn !bg-sky-600 !border-none !text-white !px-3.5 shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
+        <div class="map-search-field">
+          <input type="text" id="mapaBuscarInput" placeholder="🔍 Calle o código (ej. CTO 17-37)..." oninput="actualizarBotonLimpiarMapa()" onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
+          <button type="button" id="btnLimpiarBuscarMapa" class="map-search-clear" onclick="limpiarBusquedaMapa()" title="Limpiar búsqueda">✕</button>
+        </div>
+        <button type="button" class="small-btn !bg-sky-600 !border-none !text-white !px-4 shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
       </div>
 
       <button type="button" id="btnCapaMapa" class="map-layer-btn" onclick="alternarCapaMapa()">🛰️ Satélite</button>
       <button type="button" id="btnCentrarMapaGps" class="map-locate-btn" onclick="centrarMapaEnMiUbicacion()" title="Mi ubicación">🎯</button>
 
-      <div id="mapaLeyenda" class="map-legend-pill">
-        <span>● CTO</span>
-        <span>■ N / E</span>
-        <span class="text-emerald-400">🟢 OK</span>
-        <span class="text-amber-400">🟠 Falta</span>
-      </div>
+      <div id="mapaZoomHint" class="map-zoom-hint">Acerca el mapa para ver CTOs</div>
 
       <div id="mapaPopupElemento" class="map-popup-sheet" onclick="event.stopPropagation()">
-        <div class="flex justify-between items-start gap-2 mb-2.5">
+        <div class="flex justify-between items-start gap-2 mb-3">
           <div>
             <div id="mpTitulo" class="text-[15px] font-extrabold text-white whitespace-pre"></div>
-            <div id="mpSubtitulo" class="text-[11.5px] text-zinc-400 mt-0.5"></div>
+            <div id="mpSubtitulo" class="text-[12px] text-zinc-400 mt-0.5"></div>
           </div>
           <span class="cursor-pointer text-zinc-400 hover:text-white font-bold px-1.5" onclick="cerrarPopupMapa()">✕</span>
         </div>
         <div class="grid grid-cols-3 gap-2">
-          <a id="mpBtnMaps" href="#" target="_blank" class="small-btn justify-center !py-2">📍 Ver ubicación</a>
-          <button type="button" id="mpBtnFotos" class="small-btn justify-center !py-2">🖼️ Ver fotos</button>
-          <button type="button" id="mpBtnUsar" class="small-btn justify-center !py-2 !bg-emerald-600 !border-none !text-white">📸 Añadir fotos</button>
+          <a id="mpBtnMaps" href="#" target="_blank" class="small-btn justify-center !py-2.5">📍 Ubicación</a>
+          <button type="button" id="mpBtnFotos" class="small-btn justify-center !py-2.5">🖼️ Ver fotos</button>
+          <button type="button" id="mpBtnUsar" class="small-btn justify-center !py-2.5 !bg-emerald-600 !border-none !text-white">📸 Añadir</button>
         </div>
       </div>
     </div>
@@ -414,22 +422,17 @@
 
   <!-- ==================== PESTAÑA 4: LISTADO ==================== -->
   <div id="vistaListado" style="display:none;">
-    <div class="box !p-3">
+    <div class="box !p-3.5">
       <div class="excel-toolbar">
         <div class="flex gap-2 items-center">
           <div class="relative flex-1 min-w-0">
-            <button type="button" class="pueblo-pill w-full text-left !py-2 !px-3 !rounded-xl !text-zinc-100 truncate" onclick="abrirMenuPueblo(event, 'menuEstadoPueblo', 'ESTADO_RED')">
+            <button type="button" class="pueblo-pill w-full text-left !py-2.5 !px-3.5 !rounded-xl !text-zinc-100 truncate" onclick="abrirMenuPueblo(event, 'menuEstadoPueblo', 'ESTADO_RED')">
               <span id="txtEstadoPueblo">📍 Águilas (Murcia)</span> <span class="float-right opacity-60">▾</span>
             </button>
             <div id="menuEstadoPueblo" class="custom-dd-menu left-0 w-full" onclick="event.stopPropagation()"></div>
           </div>
-          <input type="search" id="inputBuscarListado" placeholder="🔍 CTO 13 1, N-05..." class="!w-[144px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
-          <button type="button" class="small-btn !py-2 !px-2.5 shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar">🔄</button>
-        </div>
-
-        <div class="excel-switch">
-          <button type="button" id="btnOrdenNodo" class="active" onclick="cambiarOrdenListado('NODO')">🔢 Por nodo</button>
-          <button type="button" id="btnOrdenCerca" onclick="cambiarOrdenListado('CERCA')">📍 Más cercanas</button>
+          <input type="search" id="inputBuscarListado" placeholder="🔍 CTO 13 1, N-05..." class="!w-[152px] !py-2.5 !text-[12.5px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
+          <button type="button" class="small-btn !py-2.5 !px-3 shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar">🔄</button>
         </div>
 
         <div class="estado-filter-3">
@@ -439,25 +442,24 @@
         </div>
 
         <div id="filtrosCercanasBar" class="cercanas-filter-bar" style="display:none;"></div>
-        <div id="resumenGlobalListado" class="text-[11px] text-zinc-400 px-0.5"></div>
+
+        <div class="listado-meta-bar">
+          <div id="resumenGlobalListado" class="text-[11.5px] text-zinc-400"></div>
+          <button type="button" id="btnCercaDeMiListado" class="btn-cerca-pill" onclick="toggleModoCercaDeMiListado()">📍 Cerca de mí</button>
+        </div>
       </div>
     </div>
 
     <div class="excel-table-wrap">
-      <div id="excelHeadRow" class="excel-head" style="display:none;">
-        <span>Elemento</span>
-        <span>Vistas</span>
-        <span id="col3HeaderListado" class="text-right">Nodo</span>
-      </div>
       <div id="contenedorListadoExcel"></div>
     </div>
   </div>
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=4.8"></script>
-  <script src="./ruleta.js?v=4.8"></script>
-  <script src="./mapa-dxf.js?v=4.8"></script>
-  <script src="./app.js?v=4.8"></script>
+  <script src="./core.js?v=4.9"></script>
+  <script src="./ruleta.js?v=4.9"></script>
+  <script src="./mapa-dxf.js?v=4.9"></script>
+  <script src="./app.js?v=4.9"></script>
 </body>
 </html>
