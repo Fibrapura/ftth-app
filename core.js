@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.8 — CORE.JS
+// FTTH STUDIO PRO v4.9 — CORE.JS
 // Red (/exec), GPS con pausa en segundo plano + reactivación rápida,
-// LRU real en miniaturas Drive, compresión segura iOS, 6 emplazamientos A/F/R/P/G/T
+// LRU real miniaturas Drive, Zoom con transición fluida, 6 emplazamientos A/F/R/P/G/T
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -70,7 +70,8 @@ window.FTTH_STATE = {
     justDragged: false,
     lastTapTs: 0,
     menuOpen: false,
-    inited: false
+    inited: false,
+    animTimer: null
   },
   online: navigator.onLine
 };
@@ -392,7 +393,6 @@ async function idbDelete(storeName, key) {
   }
 }
 
-// LRU real para miniaturas Drive: guarda { data, ts } y purga las más antiguas
 async function idbGetDriveThumbLRU(fileId) {
   const val = await idbGet("drive_thumbs", fileId);
   if (!val) return "";
@@ -430,9 +430,7 @@ async function idbPurgarDriveThumbsSiExcede(maxItems = 150) {
       } else if (entries.length > maxItems) {
         entries.sort((a, b) => a.ts - b.ts);
         const sobran = entries.length - maxItems;
-        for (let i = 0; i < sobran; i++) {
-          store.delete(entries[i].key);
-        }
+        for (let i = 0; i < sobran; i++) store.delete(entries[i].key);
       }
     };
   } catch (_) {}
@@ -915,9 +913,7 @@ function distanciaHammingHex(h1, h2) {
 
 function aplicarFiltroCanvasSeguro(ctx, filterStr) {
   try {
-    if (ctx && "filter" in ctx) {
-      ctx.filter = filterStr;
-    }
+    if (ctx && "filter" in ctx) ctx.filter = filterStr;
   } catch (_) {}
 }
 
@@ -968,14 +964,7 @@ async function comprimirImagenDoble(fileOrBlob) {
 
     const blob = await new Promise(res => cDrive.toBlob(b => res(b), "image/jpeg", 0.72));
 
-    return {
-      blob,
-      ocrBase64,
-      blurScore: analisis.blurScore,
-      dHash: analisis.dHash,
-      width: wD,
-      height: hD
-    };
+    return { blob, ocrBase64, blurScore: analisis.blurScore, dHash: analisis.dHash, width: wD, height: hD };
   } finally {
     dec.cleanup();
   }
@@ -1128,7 +1117,6 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     pausarGpsVivo();
   } else if (navigator.geolocation && !_gpsPermisoDenegado) {
-    // Reactivación inmediata con lectura rápida para Mapa y Más cercanas
     pedirLecturaRapidaRedGps();
     iniciarWatchAltaPrecisionGps();
   }
@@ -1268,7 +1256,7 @@ document.addEventListener("click", e => {
   cerrarFlotantes();
 });
 
-// ==================== VISOR ZOOM UNIVERSAL CON MENÚ ⋮ EN GRANDE ====================
+// ==================== VISOR ZOOM UNIVERSAL CON TRANSICIÓN FLUIDA Y MENÚ ⋮ ====================
 function cerrarMenuZoom() {
   const menu = document.getElementById("zoomDotsMenu");
   if (menu) menu.style.display = "none";
@@ -1332,14 +1320,8 @@ function iniciarEventosZoomUniversal() {
   });
 
   vp.addEventListener("click", e => {
-    if (z.menuOpen) {
-      cerrarMenuZoom();
-      return;
-    }
-    if (z.justDragged) {
-      z.justDragged = false;
-      return;
-    }
+    if (z.menuOpen) { cerrarMenuZoom(); return; }
+    if (z.justDragged) { z.justDragged = false; return; }
     if (e.target === vp) cerrarZoom();
   });
 
@@ -1465,7 +1447,7 @@ function abrirZoomLista(lista, idxInicial = 0) {
   iniciarEventosZoomUniversal();
   FTTH_STATE.zoom.lista = lista;
   FTTH_STATE.zoom.idx = Math.max(0, Math.min(lista.length - 1, idxInicial));
-  renderZoomActual();
+  renderZoomActual(0);
   document.getElementById("zoomModal").style.display = "flex";
 }
 
@@ -1482,16 +1464,29 @@ function actualizarListaZoom(nuevaLista, nuevoIdx) {
   }
   FTTH_STATE.zoom.lista = nuevaLista;
   FTTH_STATE.zoom.idx = Math.max(0, Math.min(nuevaLista.length - 1, Number(nuevoIdx) || 0));
-  renderZoomActual();
+  renderZoomActual(0);
 }
 
-function renderZoomActual() {
+function renderZoomActual(animDir = 0) {
   const z = FTTH_STATE.zoom;
   const item = z.lista[z.idx];
   if (!item) return;
   cerrarMenuZoom();
   resetZoomView();
-  document.getElementById("zoomImg").src = item.src;
+
+  const img = document.getElementById("zoomImg");
+  if (img) {
+    img.src = item.src;
+    clearTimeout(z.animTimer);
+    img.classList.remove("zoom-anim-next", "zoom-anim-prev");
+    if (animDir !== 0) {
+      void img.offsetWidth;
+      img.classList.add(animDir > 0 ? "zoom-anim-next" : "zoom-anim-prev");
+      z.animTimer = setTimeout(() => {
+        img.classList.remove("zoom-anim-next", "zoom-anim-prev");
+      }, 210);
+    }
+  }
 
   const cap = document.getElementById("zoomCaption");
   const textoCap = item.caption ? (z.lista.length > 1 ? `${item.caption} (${z.idx + 1}/${z.lista.length})` : item.caption) : "";
@@ -1541,13 +1536,17 @@ function navegarZoom(dir) {
   const z = FTTH_STATE.zoom;
   if (z.lista.length <= 1) return;
   z.idx = (z.idx + dir + z.lista.length) % z.lista.length;
-  renderZoomActual();
+  renderZoomActual(dir);
 }
 
 function cerrarZoom() {
   cerrarMenuZoom();
   document.getElementById("zoomModal").style.display = "none";
-  document.getElementById("zoomImg").src = "";
+  const img = document.getElementById("zoomImg");
+  if (img) {
+    img.classList.remove("zoom-anim-next", "zoom-anim-prev");
+    img.src = "";
+  }
   resetZoomView();
 }
 
