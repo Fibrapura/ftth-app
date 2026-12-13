@@ -1,8 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.0 — CORE.JS (COMPLETO)
-// Red (/exec), GPS con pausa en segundo plano + reactivación rápida,
-// LRU real miniaturas Drive, Zoom carrusel pegado al dedo + zoom focal real,
-// Botón Atrás cerrando primero menús ⋮ y desplegables
+// FTTH STUDIO PRO v5.1 — CORE.JS (COMPLETO)
+// Almacenamiento seguro iOS Safari (Uint8Array en IDB + base64 sin FileReader),
+// guardia anti-cierre fantasma en modales, Zoom carrusel focal y Atrás jerárquico
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -90,7 +89,7 @@ window.FTTH_STATE = {
   online: navigator.onLine
 };
 
-// ==================== UTILIDADES GENERALES Y SINGULAR/PLURAL ====================
+// ==================== UTILIDADES GENERALES Y MODALES SEGUROS ====================
 function normTexto(str) {
   return String(str || "")
     .trim()
@@ -138,10 +137,18 @@ function generarUid(prefijo) {
 function abrirModalResetScroll(modalId) {
   const m = document.getElementById(modalId);
   if (!m) return null;
+  window.__ftthModalOpenedAt = Date.now();
   m.style.display = "flex";
   const box = m.querySelector(".modal-box");
   if (box) box.scrollTop = 0;
   return m;
+}
+
+function cerrarModalFondoSeguro(event, modalId) {
+  if (event && event.target !== event.currentTarget) return;
+  if (Date.now() - (window.__ftthModalOpenedAt || 0) < 320) return;
+  const m = document.getElementById(modalId);
+  if (m) m.style.display = "none";
 }
 
 let _toastTimer = null;
@@ -156,6 +163,49 @@ function mostrarToast(msg, ms = 2600) {
 
 function vibrarCorto(ms = 28) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
+}
+
+// ==================== CONVERSIÓN BINARIA / BASE64 (SIN FILEREADER EN iOS) ====================
+function base64ToBytes(b64) {
+  const clean = String(b64 || "").replace(/^data:[^;]+;base64,/, "");
+  const bin = atob(clean);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(uint8OrBuf) {
+  const bytes = uint8OrBuf instanceof Uint8Array ? uint8OrBuf : new Uint8Array(uint8OrBuf);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode.apply(null, sub);
+  }
+  return btoa(binary);
+}
+
+async function blobToBase64(blob) {
+  if (!blob) return "";
+  if (typeof blob === "string") {
+    return blob.replace(/^data:[^;]+;base64,/, "");
+  }
+  if (blob instanceof Uint8Array || blob instanceof ArrayBuffer) {
+    return bytesToBase64(blob);
+  }
+  if (typeof blob.arrayBuffer === "function") {
+    try {
+      const ab = await blob.arrayBuffer();
+      if (ab && ab.byteLength > 0) return bytesToBase64(ab);
+    } catch (_) {}
+  }
+  return await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onloadend = () => resolve(String(r.result || "").split(",")[1] || "");
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
 }
 
 // ==================== PARSER FLEXIBLE SEGURO Y FORMATO VISUAL ====================
@@ -353,7 +403,7 @@ function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
-// ==================== INDEXEDDB (FTTH_STUDIO_DB_V3 + LRU REAL MINIATURAS) ====================
+// ==================== INDEXEDDB SEGURO iOS SAFARI (Uint8Array + FALLBACK BLOB) ====================
 const IDB_NAME = "FTTH_STUDIO_DB_V3";
 const IDB_VERSION = 1;
 let _idbPromise = null;
@@ -414,6 +464,75 @@ async function idbDelete(storeName, key) {
   } catch (_) {
     return false;
   }
+}
+
+// Guarda bytes puros (Uint8Array) para evitar corrupción de Blob en Safari iOS
+async function idbSaveImageBlob(blobId, bytesOrBlob, mimeType = "image/jpeg") {
+  if (!blobId || !bytesOrBlob) return false;
+  let bytes = null;
+  if (bytesOrBlob instanceof Uint8Array) {
+    bytes = bytesOrBlob;
+  } else if (bytesOrBlob instanceof ArrayBuffer) {
+    bytes = new Uint8Array(bytesOrBlob);
+  } else if (typeof bytesOrBlob === "string") {
+    bytes = base64ToBytes(bytesOrBlob);
+  } else if (typeof bytesOrBlob.arrayBuffer === "function") {
+    try {
+      bytes = new Uint8Array(await bytesOrBlob.arrayBuffer());
+    } catch (_) {
+      const b64 = await blobToBase64(bytesOrBlob);
+      bytes = base64ToBytes(b64);
+    }
+  } else {
+    const b64 = await blobToBase64(bytesOrBlob);
+    bytes = base64ToBytes(b64);
+  }
+  if (!bytes || bytes.byteLength === 0) return false;
+  return await idbSet("blobs", blobId, {
+    __ftthImg: 1,
+    type: mimeType || "image/jpeg",
+    data: bytes
+  });
+}
+
+async function idbGetImageBlob(blobId) {
+  if (!blobId) return null;
+  const raw = await idbGet("blobs", blobId);
+  if (!raw) return null;
+  if (raw instanceof Blob) return raw.size > 0 ? raw : null;
+  if (raw && raw.__ftthImg && raw.data) {
+    const bytes = raw.data instanceof Uint8Array ? raw.data : new Uint8Array(raw.data);
+    return bytes.byteLength > 0 ? new Blob([bytes], { type: raw.type || "image/jpeg" }) : null;
+  }
+  if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
+    const b = new Blob([raw], { type: "image/jpeg" });
+    return b.size > 0 ? b : null;
+  }
+  if (typeof raw === "string" && raw.length > 50) {
+    const bytes = base64ToBytes(raw);
+    return bytes.byteLength > 0 ? new Blob([bytes], { type: "image/jpeg" }) : null;
+  }
+  return null;
+}
+
+async function idbGetImageBase64(blobId) {
+  if (!blobId) return "";
+  const raw = await idbGet("blobs", blobId);
+  if (!raw) return "";
+  if (raw && raw.__ftthImg && raw.data) {
+    const bytes = raw.data instanceof Uint8Array ? raw.data : new Uint8Array(raw.data);
+    return bytes.byteLength > 0 ? bytesToBase64(bytes) : "";
+  }
+  if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
+    return bytesToBase64(raw);
+  }
+  if (typeof raw === "string") {
+    return raw.replace(/^data:[^;]+;base64,/, "");
+  }
+  if (raw instanceof Blob) {
+    return await blobToBase64(raw);
+  }
+  return "";
 }
 
 async function idbGetDriveThumbLRU(fileId) {
@@ -481,13 +600,13 @@ function getExecUrl() {
 function interpretarRespuestaAppsScript(resp, textBody) {
   const trimmed = String(textBody || "").trim();
   if (trimmed.startsWith("<!DOCTYPE") || trimmed.startsWith("<html") || trimmed.includes("accounts.google.com")) {
-    throw new Error("PERMISOS_GAS: Revisa que el script esté desplegado para 'Cualquier persona'.");
+    throw new Error("Permisos Apps Script: revisa despliegue 'Cualquier persona'.");
   }
   let data;
   try {
     data = JSON.parse(trimmed);
   } catch (_) {
-    throw new Error(`HTTP ${resp.status}: Respuesta inesperada (${trimmed.slice(0, 90)})`);
+    throw new Error(`HTTP ${resp.status}: Respuesta inesperada (${trimmed.slice(0, 75)})`);
   }
   if (data && data.error === "PIN_INVALIDO") {
     throw new Error("PIN_INVALIDO");
@@ -497,10 +616,10 @@ function interpretarRespuestaAppsScript(resp, textBody) {
 
 async function fetchConFallback(urlStr, options) {
   try {
-    return await fetch(urlStr, { ...options, credentials: "omit", redirect: "follow" });
+    return await fetch(urlStr, { ...options, credentials: "omit", redirect: "follow", cache: "no-store" });
   } catch (err1) {
     if (err1 && err1.name === "AbortError") throw err1;
-    return await fetch(urlStr, { ...options, redirect: "follow" });
+    return await fetch(urlStr, { ...options, redirect: "follow", cache: "no-store" });
   }
 }
 
@@ -518,14 +637,14 @@ async function apiGet(paramsObj, timeoutMs = 25000) {
     const text = await resp.text();
     return interpretarRespuestaAppsScript(resp, text);
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("TIMEOUT: El servidor tardó demasiado en responder.");
+    if (err.name === "AbortError") throw new Error("Tiempo de espera agotado");
     throw err;
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function apiPost(payloadObj, timeoutMs = 42000) {
+async function apiPost(payloadObj, timeoutMs = 55000) {
   const body = JSON.stringify({ ...payloadObj, pin: payloadObj.pin !== undefined ? payloadObj.pin : FTTH_STATE.pin });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -539,7 +658,7 @@ async function apiPost(payloadObj, timeoutMs = 42000) {
     const text = await resp.text();
     return interpretarRespuestaAppsScript(resp, text);
   } catch (err) {
-    if (err.name === "AbortError") throw new Error("TIMEOUT: Tiempo de espera agotado.");
+    if (err.name === "AbortError") throw new Error("Tiempo de espera agotado");
     throw err;
   } finally {
     clearTimeout(timer);
@@ -597,7 +716,7 @@ async function enviarPinDesbloqueo() {
   } catch (err) {
     let msg = err.message || "Error de conexión.";
     if (msg === "PIN_INVALIDO") msg = "PIN incorrecto.";
-    else if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
+    else if (msg.includes("Failed to fetch") || msg.includes("NetworkError") || msg.includes("Load failed")) {
       msg = "Red bloqueada (" + msg + ").";
     }
     errEl.textContent = msg;
@@ -983,9 +1102,13 @@ async function comprimirImagenDoble(fileOrBlob) {
     ctxO.drawImage(cDrive, 0, 0, wO, hO);
     const ocrBase64 = cOcr.toDataURL("image/jpeg", 0.68).split(",")[1] || "";
 
-    const blob = await new Promise(res => cDrive.toBlob(b => res(b), "image/jpeg", 0.72));
+    // Extracción JPEG 100% fiable en iOS Safari (sin depender de canvas.toBlob)
+    const driveDataUrl = cDrive.toDataURL("image/jpeg", 0.72);
+    const driveB64 = driveDataUrl.split(",")[1] || "";
+    const bytes = base64ToBytes(driveB64);
+    const blob = new Blob([bytes], { type: "image/jpeg" });
 
-    return { blob, ocrBase64, blurScore: analisis.blurScore, dHash: analisis.dHash, width: wD, height: hD };
+    return { blob, bytes, ocrBase64, blurScore: analisis.blurScore, dHash: analisis.dHash, width: wD, height: hD };
   } finally {
     dec.cleanup();
   }
@@ -1009,22 +1132,14 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
 
     const analisis = mejorarContraste ? { blurScore: 999, dHash: "" } : analizarNitidezYHuellaCanvas(canvas, w, h);
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
-    const base64 = dataUrl.split(",")[1];
-    const blob = await new Promise(res => canvas.toBlob(b => res(b), "image/jpeg", quality));
+    const base64 = dataUrl.split(",")[1] || "";
+    const bytes = base64ToBytes(base64);
+    const blob = new Blob([bytes], { type: "image/jpeg" });
 
-    return { blob, base64, dataUrl, width: w, height: h, blurScore: analisis.blurScore, dHash: analisis.dHash };
+    return { blob, bytes, base64, dataUrl, width: w, height: h, blurScore: analisis.blurScore, dHash: analisis.dHash };
   } finally {
     dec.cleanup();
   }
-}
-
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onloadend = () => resolve(String(r.result || "").split(",")[1] || "");
-    r.onerror = reject;
-    r.readAsDataURL(blob);
-  });
 }
 
 // ==================== GPS EN VIVO CON PAUSA EN SEGUNDO PLANO Y REACTIVACIÓN RÁPIDA ====================
