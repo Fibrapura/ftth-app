@@ -120,9 +120,9 @@ body.mode-mapa .global-banners {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
+  touch-action: pan-y;
   background: var(--bg);
   display: none;
-  will-change: transform;
 }
 .tab-pane.is-active {
   display: block;
@@ -139,13 +139,15 @@ body.mode-mapa .global-banners {
   z-index: 3;
   pointer-events: none;
 }
+/* Sin pointer-events: none para no romper el flujo touchend/touchcancel en WebView y Safari */
 .tab-pane.is-swipe-dragging {
-  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+  will-change: transform;
 }
 .tab-pane.is-swipe-snap {
   transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .tab-pane-inner {
@@ -157,6 +159,7 @@ body.mode-mapa .global-banners {
 
 .tab-pane.pane-mapa {
   overflow: hidden;
+  touch-action: none;
   padding: 4px calc(8px + env(safe-area-inset-right, 0px)) 8px calc(8px + env(safe-area-inset-left, 0px));
 }
 
@@ -932,11 +935,12 @@ select:focus, input:focus {
   gap: 3px;
 }
 .btn-potencia-mini.active {
-  background: var(--accent-bg);
-  border-color: var(--accent-border);
-  color: #e0f2fe;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #a7f3d0;
   font-weight: 700;
 }
+.btn-potencia-mini:active { transform: scale(0.96); }
 
 .ocr-badge {
   position: absolute; top: 10px; left: 10px;
@@ -1424,9 +1428,11 @@ select:focus, input:focus {
 .pot-thumb-btn {
   background: #0c0c10; border: 2px solid rgba(255, 255, 255, 0.13);
   border-radius: 12px; padding: 5px; cursor: pointer; text-align: center;
+  transition: transform 0.12s, border-color 0.14s, background 0.14s;
 }
-.pot-thumb-btn.active { border-color: var(--accent-border); background: var(--accent-bg); }
-.pot-thumb-btn img { width: 100%; height: 88px; object-fit: cover; border-radius: 7px; display: block; }
+.pot-thumb-btn:active { transform: scale(0.96); }
+.pot-thumb-btn.active { border-color: rgba(52, 211, 153, 0.72); background: rgba(16, 185, 129, 0.16); }
+.pot-thumb-btn img { width: 100%; height: 88px; object-fit: cover; border-radius: 7px; display: block; background: #09090b; }
 
 /* ==================== MODALES Y VISOR ZOOM CARRUSEL FOCAL ==================== */
 .modal-overlay {
