@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.1" />
+  <link rel="stylesheet" href="./styles.css?v=5.2" />
 </head>
 <body>
 
@@ -177,11 +177,11 @@
     </div>
   </div>
 
-  <!-- 8. PANEL SELECTOR DE POTENCIA -->
+  <!-- 8. PANEL SELECTOR DE POTENCIA (OPCIÓN A) -->
   <div id="potenciaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'potenciaModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-2.5">
-        <span class="text-[14.5px] font-bold text-zinc-100">📷 Potencia</span>
+        <span class="text-[14.5px] font-bold text-zinc-100">⚡ Potencia</span>
         <button type="button" class="mp-close-btn" onclick="document.getElementById('potenciaModal').style.display='none'" title="Cerrar">✕</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
@@ -189,7 +189,7 @@
         <button type="button" class="btn-gal-wide !py-2.5 !text-[12.5px]" onclick="elegirOpcionPotencia('SUBIR_ARCHIVO')">🖼️ Galería</button>
       </div>
       <div id="potThumbsWrap" style="display:none;" class="mt-3 pt-2.5 border-t border-white/10">
-        <div class="text-[11px] font-semibold text-zinc-400">O marcar una foto ya hecha:</div>
+        <div class="text-[11px] font-semibold text-zinc-400">O usar una foto existente como Potencia:</div>
         <div id="potThumbsGrid" class="pot-thumb-grid"></div>
       </div>
     </div>
@@ -478,9 +478,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.1"></script>
-  <script src="./ruleta.js?v=5.1"></script>
-  <script src="./mapa-dxf.js?v=5.1"></script>
-  <script src="./app.js?v=5.1"></script>
+  <script src="./core.js?v=5.2"></script>
+  <script src="./ruleta.js?v=5.2"></script>
+  <script src="./mapa-dxf.js?v=5.2"></script>
+  <script src="./app.js?v=5.2"></script>
 </body>
 </html>
