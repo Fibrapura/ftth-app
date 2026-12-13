@@ -1,19 +1,19 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.8 — SW.JS
+// FTTH STUDIO PRO v4.9 — SW.JS
 // Stale-While-Revalidate instantáneo (offline en RITI/garajes)
 // NUNCA cachea /exec ni teselas de mapas · Avisa de nuevas versiones limpias
 // ============================================================================
-const CACHE_NAME = "ftth-studio-v48";
-const CDN_CACHE = "ftth-studio-cdn-v48";
+const CACHE_NAME = "ftth-studio-v49";
+const CDN_CACHE = "ftth-studio-cdn-v49";
 
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=4.8",
-  "./core.js?v=4.8",
-  "./ruleta.js?v=4.8",
-  "./mapa-dxf.js?v=4.8",
-  "./app.js?v=4.8",
+  "./styles.css?v=4.9",
+  "./core.js?v=4.9",
+  "./ruleta.js?v=4.9",
+  "./mapa-dxf.js?v=4.9",
+  "./app.js?v=4.9",
   "./manifest.json",
   "./icon.svg"
 ];
@@ -44,7 +44,7 @@ self.addEventListener("activate", e => {
     await self.clients.claim();
     if (hadOld) {
       const clients = await self.clients.matchAll({ type: "window" });
-      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "4.8" }));
+      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "4.9" }));
     }
   })());
 });
@@ -64,7 +64,7 @@ self.addEventListener("fetch", e => {
     return;
   }
 
-  // 1) Archivos propios: Stale-While-Revalidate (arranque instantáneo sin bloqueo offline)
+  // 1) Archivos propios: Stale-While-Revalidate (arranque instantáneo offline)
   if (url.origin === self.location.origin) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
