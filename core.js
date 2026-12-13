@@ -1812,6 +1812,19 @@ window.handleAndroidBack = function (desdePopstate) {
     return "HANDLED";
   }
 
+  // NUEVO: cerrar menús flotantes abiertos (⋮ de miniaturas o desplegable de pueblos) antes de retroceder
+  const dotsAbiertos = Array.from(document.querySelectorAll(".dots-menu")).filter(m => m.style.display === "block");
+  if (dotsAbiertos.length > 0) {
+    dotsAbiertos.forEach(m => { m.style.display = "none"; });
+    return "HANDLED";
+  }
+
+  const ddAbiertos = Array.from(document.querySelectorAll(".custom-dd-menu")).filter(m => m.style.display === "block");
+  if (ddAbiertos.length > 0) {
+    ddAbiertos.forEach(m => { m.style.display = "none"; });
+    return "HANDLED";
+  }
+
   const moverEl = document.getElementById("moverFotoModal");
   if (moverEl && moverEl.style.display === "flex") {
     if (typeof window.cerrarModalMover === "function") window.cerrarModalMover();
