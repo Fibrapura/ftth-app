@@ -1,7 +1,8 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.0 — APP.JS (PARTE 1 DE 2)
+// FTTH STUDIO PRO v5.0 — APP.JS COMPLETO (PARTE 1 DE 2)
 // Empuje simultáneo 3 pestañas + Listado en Ajustes, scrollTop=0 global,
-// Vista previa 0 ms, tubería EXIF->GPS->DXF->OCR (Cerrada primero), ✓ En Caja
+// Vista previa 0 ms, tubería EXIF->GPS->DXF->OCR (Cerrada primero), ✓ En Caja,
+// Múltiples fotos por vista con numeración 1, 2...
 // ============================================================================
 
 const APP_DATA = {
@@ -2127,25 +2128,8 @@ function consolidarTarjetasTrasOcr() {
   });
 }
 
-function evitarVistasDuplicadasEnCto(card) {
-  if (!card || card.tipo !== "CTO" || card.fotos.length <= 1) return;
-  const ordenVistas = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
-  const usadas = new Set();
-
-  card.fotos.forEach(f => {
-    if (f.esExtraMismaVista) return;
-    if (!usadas.has(f.vista)) {
-      usadas.add(f.vista);
-    } else if (!f.vistaFijadaManual) {
-      const libre = ordenVistas.find(v => !usadas.has(v));
-      if (libre) {
-        f.vista = libre;
-        if (libre !== "Abierta" && libre !== "Cerrada") f.usarParaPotencia = false;
-        usadas.add(libre);
-      }
-    }
-  });
-}
+// Permite múltiples fotos de la misma vista en cualquier elemento (ej. CTO con 2 divisores)
+function evitarVistasDuplicadasEnCto() {}
 
 function recalcularIdentidadYAlertasTarjeta(card) {
   const fCerrada = card.fotos.find(f => f.vista === "Cerrada" && f.ocrCodigo);
@@ -2426,12 +2410,28 @@ function construirHtmlTituloBotonCard(card) {
   return `<span class="title-type-part">${escapeHtml(etiquetaTipoElemento(card.tipo))}  </span><span class="title-code-part">${escapeHtml(card.codigo)}</span>`;
 }
 
+function obtenerEtiquetaVistaNumerada(card, foto, usarCorto = false) {
+  const baseVista = String(foto?.vista || "Cerrada");
+  const vistasDisp = (card && card.tipo === "CTO") ? VISTAS_CTO : VISTAS_NO_CTO;
+  const shortMap = vistasDisp.find(v => v.val === baseVista)?.short || baseVista;
+  const etiquetaBase = usarCorto ? shortMap : construirVistaRealFoto(card, foto);
+
+  if (!card || !Array.isArray(card.fotos) || !foto) return etiquetaBase;
+
+  const claveObjetivo = construirVistaRealFoto(card, foto);
+  const delMismoTipo = card.fotos.filter(f => !f.cargando && construirVistaRealFoto(card, f) === claveObjetivo);
+  if (delMismoTipo.length <= 1) return etiquetaBase;
+
+  const idx = delMismoTipo.findIndex(f => f.id === foto.id);
+  if (idx === -1) return etiquetaBase;
+  return `${etiquetaBase} ${idx + 1}`;
+}
+
 function construirHtmlThumbLocal(card, f) {
   const vistasDisp = card.tipo === "CTO" ? VISTAS_CTO : VISTAS_NO_CTO;
   const gridChipClass = card.tipo === "CTO" ? "view-chips-4" : "view-chips-3";
   const url = obtenerSrcFotoLocal(f);
 
-  // Vista previa instantánea 0 ms durante compresión (sin esqueleto bloqueante)
   if (f.cargando) {
     if (url) {
       return `
@@ -2470,8 +2470,9 @@ function construirHtmlThumbLocal(card, f) {
   const enCaja = esTarjetaEnCaja(card.id);
 
   const chipsHtml = vistasDisp.map(v => {
-    const active = f.vista === v.val ? "active" : "";
-    return `<div class="v-chip ${active}" onclick="event.stopPropagation(); cambiarVistaFotoChip('${card.id}', '${f.id}', '${v.val}')">${v.short}</div>`;
+    const esActiva = f.vista === v.val;
+    const textoChip = esActiva ? obtenerEtiquetaVistaNumerada(card, f, true) : v.short;
+    return `<div class="v-chip ${esActiva ? "active" : ""}" onclick="event.stopPropagation(); cambiarVistaFotoChip('${card.id}', '${f.id}', '${v.val}')">${escapeHtml(textoChip)}</div>`;
   }).join("");
 
   const potBtnHtml = (card.tipo === "CTO" && (f.vista === "Abierta" || f.vista === "Cerrada"))
@@ -2568,7 +2569,6 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar, excludeFotoIdsSet 
     html += `<div class="mb-2.5">${window.FTTH_WHEEL.buildHtml(`card_${card.id}`)}</div>`;
   }
 
-  // Resolución directa de desacuerdo OCR vs plano .DXF en 📷 Caja
   if (esEnCaja && card.conflictoDxf) {
     const cf = card.conflictoDxf;
     const visOcr = formatearCodigoVisible(cf.ocrTipo, cf.ocrCodigo);
@@ -2705,7 +2705,6 @@ function renderTarjetas() {
 
   const cloudParaCargar = [];
 
-  // 1) Pestaña CAJA (separa fotos conflictivas en bloque visual «Incidencia» debajo)
   if (contCaja) {
     contCaja.innerHTML = "";
     if (APP_DATA.cajaCard) {
@@ -2724,7 +2723,6 @@ function renderTarjetas() {
     btnSubirCaja.textContent = `☁️ Subir ${hayCloudCaja ? plural(nNuevasCaja, "foto nueva", "fotos nuevas") : plural(nNuevasCaja, "foto", "fotos")}`;
   }
 
-  // 2) Pestaña LOTES
   if (contLotes) {
     contLotes.innerHTML = "";
     if (APP_DATA.lotesCards.length === 0) {
@@ -2877,21 +2875,7 @@ function cambiarVistaFotoChip(cardId, fotoId, nuevaVista) {
   const foto = card && card.fotos.find(f => f.id === fotoId);
   if (!card || !foto) return;
 
-  const vistaAnterior = foto.vista;
-  if (vistaAnterior === nuevaVista) return;
-
-  if (card.tipo === "CTO" && !foto.esExtraMismaVista) {
-    const otraConMismaVista = card.fotos.find(
-      f => f.id !== foto.id && !f.cargando && f.vista === nuevaVista && !f.esExtraMismaVista
-    );
-    if (otraConMismaVista) {
-      otraConMismaVista.vista = vistaAnterior;
-      otraConMismaVista.vistaFijadaManual = true;
-      if (vistaAnterior !== "Abierta" && vistaAnterior !== "Cerrada") {
-        otraConMismaVista.usarParaPotencia = false;
-      }
-    }
-  }
+  if (foto.vista === nuevaVista) return;
 
   foto.vista = nuevaVista;
   foto.vistaFijadaManual = true;
@@ -2930,10 +2914,11 @@ function construirListaZoomTarjeta(card) {
   card.fotos.filter(f => !f.cargando).forEach(f => {
     const src = obtenerSrcFotoLocal(f);
     if (!src) return;
+    const vistaCap = obtenerEtiquetaVistaNumerada(card, f, false);
     lista.push({
       key: `L:${f.id}`,
       src,
-      caption: `${titulo} · ${f.vista}${f.usarParaPotencia ? " con potencia" : ""}`,
+      caption: `${titulo} · ${vistaCap}`,
       getActions: () => {
         const cNow = buscarTarjetaPorId(card.id);
         if (!cNow) return [];
@@ -3360,10 +3345,28 @@ async function verFotoActualDuplicado(fileId, fileName) {
   }
 }
 
-function setModoDuplicadoSubida(fotoId, modo) {
+function setModoDuplicadoSubida(dupKey, modo) {
   if (!APP_DATA.confirmacionPendiente) return;
-  APP_DATA.confirmacionPendiente.decisionesDup[fotoId] = modo;
+  APP_DATA.confirmacionPendiente.decisionesDup[dupKey] = modo;
   renderContenidoConfirmacionSubida();
+}
+
+function formatearResumenVistasCard(card, fotosListas) {
+  const totales = {};
+  fotosListas.forEach(f => {
+    const k = construirVistaRealFoto(card, f);
+    totales[k] = (totales[k] || 0) + 1;
+  });
+  const usados = {};
+  return fotosListas.map(f => {
+    const k = construirVistaRealFoto(card, f);
+    const label = `${f.vista}${f.usarParaPotencia ? " + Pot" : ""}`;
+    if (totales[k] > 1) {
+      usados[k] = (usados[k] || 0) + 1;
+      return `${label} ${usados[k]}`;
+    }
+    return label;
+  }).join(" · ");
 }
 
 function renderContenidoConfirmacionSubida() {
@@ -3397,41 +3400,48 @@ function renderContenidoConfirmacionSubida() {
         <span class="font-mono font-bold ${c.codigo ? "text-sky-300" : "text-red-400"} text-[13px]">${codTxt}</span>
         <span class="text-[11px] font-semibold ${c.pueblo ? "text-zinc-300" : "text-red-400"}">${puebloTxt}</span>
       </div>
-      <div class="text-[11px] text-zinc-400">${fotosListas.map(f => `${escapeHtml(f.vista)}${f.usarParaPotencia ? " + Pot" : ""}`).join(" · ")}</div>
+      <div class="text-[11px] text-zinc-400">${escapeHtml(formatearResumenVistasCard(c, fotosListas))}</div>
     `;
 
-    const vistosLocal = new Set();
+    const gruposVista = new Map();
     fotosListas.forEach(f => {
-      const vistaReal = construirVistaRealFoto(c, f);
+      const vr = construirVistaRealFoto(c, f);
+      if (!gruposVista.has(vr)) gruposVista.set(vr, []);
+      gruposVista.get(vr).push(f);
+    });
+
+    gruposVista.forEach((fotosGrupo, vistaReal) => {
       const ck = (c.pueblo && c.codigo) ? claveDupCache(c.pueblo, c.codigo, vistaReal) : "";
       const dup = ck ? APP_DATA.dupCache.get(ck) : null;
-      const esDupDrive = Boolean(dup && dup.existe && !vistosLocal.has(vistaReal));
+      const esDupDrive = Boolean(dup && dup.existe);
 
       if (esDupDrive) {
-        vistosLocal.add(vistaReal);
-        const dec = decisionesDup[f.id] || "";
+        const dupKey = `${c.id}|${vistaReal}`;
+        const dec = decisionesDup[dupKey] || "";
         if (!dec) dupSinResolver++;
-        if (dec && dec !== "omitir") totalASubir++;
+        if (dec && dec !== "omitir") totalASubir += fotosGrupo.length;
 
         const verBtn = dup.fileId
           ? `<button type="button" class="btn-ver-actual" onclick="verFotoActualDuplicado('${escapeJsAttr(dup.fileId)}', '${escapeJsAttr(dup.fileName)}')">👁️ Ver actual</button>`
           : "";
+        const extraTxt = fotosGrupo.length > 1 ? ` (${fotosGrupo.length} nuevas)` : "";
+        const txtMantener = fotosGrupo.length > 1 ? "Mantener todas" : "Mantener ambas";
 
         inner += `
           <div class="dup-box">
             <div class="flex justify-between items-center gap-2 mb-2">
-              <span class="text-amber-200 font-semibold truncate">⚠️ Ya existe: ${escapeHtml(dup.fileName)}</span>
+              <span class="text-amber-200 font-semibold truncate">⚠️ Ya existe: ${escapeHtml(dup.fileName)}${extraTxt}</span>
               ${verBtn}
             </div>
             <div class="grid grid-cols-3 gap-1.5">
-              <button type="button" class="choice-btn ${dec === "sustituir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${f.id}', 'sustituir')">Sustituir</button>
-              <button type="button" class="choice-btn ${dec === "mantener" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${f.id}', 'mantener')">Mantener ambas</button>
-              <button type="button" class="choice-btn ${dec === "omitir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${f.id}', 'omitir')">Omitir</button>
+              <button type="button" class="choice-btn ${dec === "sustituir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'sustituir')">Sustituir</button>
+              <button type="button" class="choice-btn ${dec === "mantener" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'mantener')">${txtMantener}</button>
+              <button type="button" class="choice-btn ${dec === "omitir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'omitir')">Omitir</button>
             </div>
           </div>
         `;
       } else {
-        totalASubir++;
+        totalASubir += fotosGrupo.length;
       }
     });
 
@@ -3486,13 +3496,16 @@ async function ejecutarSubidaConfirmada() {
     const conteoLocalVistas = {};
     c.fotos.filter(f => !f.cargando).forEach(f => {
       const vistaReal = construirVistaRealFoto(c, f);
-      const dec = decisionesDup[f.id] || "";
+      const dupKey = `${c.id}|${vistaReal}`;
+      const dec = decisionesDup[dupKey] || "";
       if (dec === "omitir") {
         omitidas.push({ cardId: c.id, fotoId: f.id });
         return;
       }
       conteoLocalVistas[vistaReal] = (conteoLocalVistas[vistaReal] || 0) + 1;
-      const modoFinal = dec || (conteoLocalVistas[vistaReal] > 1 ? "mantener" : "sustituir");
+      const modoFinal = conteoLocalVistas[vistaReal] > 1
+        ? "mantener"
+        : (dec || "sustituir");
 
       APP_DATA.dupCache.delete(claveDupCache(c.pueblo, c.codigo, vistaReal));
       cola.push({
@@ -4210,7 +4223,6 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
       ? window.enfocarElementoEnMapa(puebloReal, codFinal, tipoFinal)
       : false;
 
-    // Respaldo solo si el elemento subido no tuviera coordenadas en el .DXF
     if (!centradoEnMapa) {
       APP_DATA.listado.pueblo = puebloReal;
       APP_DATA.listado.provincia = provReal;
@@ -4723,7 +4735,6 @@ function renderListadoExcel() {
 
   const todas = construirFilasListadoPueblo(APP_DATA.listado.pueblo);
 
-  // 1) MODO BUSCADOR
   if (APP_DATA.listado.busqueda) {
     const intent = parsearIntencionBusqueda(APP_DATA.listado.busqueda);
     const puntuadas = [];
@@ -4758,7 +4769,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // 2) MODO POR NODO
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
   const elementosRedDist = todas.filter(f => f.tipo !== "EMPALME_RA");
 
@@ -4885,7 +4895,6 @@ function renderListadoExcel() {
     return;
   }
 
-  // NODO_DETALLE
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
