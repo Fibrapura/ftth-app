@@ -102,7 +102,7 @@ body.mode-mapa .global-banners {
   max-width: 100%;
 }
 
-/* Escenario de pestañas con empuje simultáneo */
+/* Escenario de pestañas con empuje simultáneo e interactivo pegado al dedo */
 .tab-stage {
   order: 3;
   flex: 1 1 auto;
@@ -133,6 +133,19 @@ body.mode-mapa .global-banners {
   display: block;
   z-index: 1;
   pointer-events: none;
+}
+.tab-pane.is-swipe-neighbor {
+  display: block;
+  z-index: 3;
+  pointer-events: none;
+}
+.tab-pane.is-swipe-dragging {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tab-pane.is-swipe-snap {
+  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .tab-pane-inner {
@@ -239,7 +252,7 @@ body.mode-mapa .global-banners {
   }
 }
 
-/* ==================== ANIMACIONES DE EMPUJE SIMULTÁNEO (~200 ms) ==================== */
+/* ==================== ANIMACIONES DE EMPUJE SIMULTÁNEO (~210 ms) ==================== */
 @keyframes ftthPushInRight {
   from { transform: translate3d(100%, 0, 0); }
   to { transform: translate3d(0, 0, 0); }
