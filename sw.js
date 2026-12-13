@@ -1,19 +1,19 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.9 — SW.JS
+// FTTH STUDIO PRO v5.0 — SW.JS
 // Stale-While-Revalidate instantáneo (offline en RITI/garajes)
 // NUNCA cachea /exec ni teselas de mapas · Avisa de nuevas versiones limpias
 // ============================================================================
-const CACHE_NAME = "ftth-studio-v49";
-const CDN_CACHE = "ftth-studio-cdn-v49";
+const CACHE_NAME = "ftth-studio-v50";
+const CDN_CACHE = "ftth-studio-cdn-v50";
 
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=4.9",
-  "./core.js?v=4.9",
-  "./ruleta.js?v=4.9",
-  "./mapa-dxf.js?v=4.9",
-  "./app.js?v=4.9",
+  "./styles.css?v=5.0",
+  "./core.js?v=5.0",
+  "./ruleta.js?v=5.0",
+  "./mapa-dxf.js?v=5.0",
+  "./app.js?v=5.0",
   "./manifest.json",
   "./icon.svg"
 ];
@@ -44,7 +44,7 @@ self.addEventListener("activate", e => {
     await self.clients.claim();
     if (hadOld) {
       const clients = await self.clients.matchAll({ type: "window" });
-      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "4.9" }));
+      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "5.0" }));
     }
   })());
 });
@@ -53,7 +53,6 @@ self.addEventListener("fetch", e => {
   if (e.request.method !== "GET") return;
   const url = new URL(e.request.url);
 
-  // Nunca interceptar /exec de Google Apps Script ni mapas/geocodificación
   if (
     url.hostname.includes("script.google.com") ||
     url.hostname.includes("googleusercontent.com") ||
@@ -64,7 +63,6 @@ self.addEventListener("fetch", e => {
     return;
   }
 
-  // 1) Archivos propios: Stale-While-Revalidate (arranque instantáneo offline)
   if (url.origin === self.location.origin) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE_NAME);
@@ -104,7 +102,6 @@ self.addEventListener("fetch", e => {
     return;
   }
 
-  // 2) Librerías externas (lista blanca estricta): Cache-First + revalidación silenciosa
   if (CDN_WHITELIST.includes(url.hostname)) {
     e.respondWith((async () => {
       const cache = await caches.open(CDN_CACHE);
