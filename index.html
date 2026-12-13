@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.0" />
+  <link rel="stylesheet" href="./styles.css?v=5.1" />
 </head>
 <body>
 
@@ -52,7 +52,7 @@
   </div>
 
   <!-- 1. AJUSTES (ZONA ABIERTA CON 📋 LISTADO + PUERTA DESARROLLADOR) -->
-  <div id="pinAdminModal" class="modal-overlay" onclick="document.getElementById('pinAdminModal').style.display='none'">
+  <div id="pinAdminModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'pinAdminModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="text-[15px] font-extrabold text-zinc-100 mb-3">⚙️ Ajustes</div>
 
@@ -74,7 +74,7 @@
   </div>
 
   <!-- 2. PANEL DE DESARROLLADOR -->
-  <div id="ajustesModal" class="modal-overlay" onclick="document.getElementById('ajustesModal').style.display='none'">
+  <div id="ajustesModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'ajustesModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="text-[15px] font-extrabold text-sky-400 mb-3">🛠️ Panel desarrollador</div>
 
@@ -110,7 +110,7 @@
   </div>
 
   <!-- 3. CONFIRMACIÓN DE SUBIDA -->
-  <div id="confirmarSubidaModal" class="modal-overlay" onclick="document.getElementById('confirmarSubidaModal').style.display='none'">
+  <div id="confirmarSubidaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'confirmarSubidaModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="text-[15px] font-extrabold text-emerald-400 mb-2.5">☁️ Confirmar subida</div>
       <div id="listaConfirmarSubida" class="flex flex-col gap-2 mb-3"></div>
@@ -140,7 +140,7 @@
   </div>
 
   <!-- 5. VACIAR CAJA / LOTES -->
-  <div id="confirmarRestaurarModal" class="modal-overlay" onclick="document.getElementById('confirmarRestaurarModal').style.display='none'">
+  <div id="confirmarRestaurarModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'confirmarRestaurarModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-2.5 text-red-400 text-base">↺</div>
       <div id="tituloVaciarModal" class="text-[14.5px] font-bold text-zinc-100 mb-1 leading-snug">¿Vaciar caja actual?</div>
@@ -150,7 +150,7 @@
   </div>
 
   <!-- 5B. CERRAR CAJA INDIVIDUAL -->
-  <div id="confirmarCerrarCajaModal" class="modal-overlay" onclick="document.getElementById('confirmarCerrarCajaModal').style.display='none'">
+  <div id="confirmarCerrarCajaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'confirmarCerrarCajaModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-2.5 text-red-400 text-base font-bold">✕</div>
       <div id="tituloConfirmarCerrarCaja" class="text-[14.5px] font-bold text-zinc-100 mb-1 leading-snug">¿Cerrar esta caja?</div>
@@ -160,7 +160,7 @@
   </div>
 
   <!-- 6. AVISO AL CAMBIAR CÓDIGO EN ELEMENTO TRAÍDO DE MAPA/LISTADO -->
-  <div id="avisoCambioCompletarModal" class="modal-overlay" onclick="document.getElementById('avisoCambioCompletarModal').style.display='none'">
+  <div id="avisoCambioCompletarModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'avisoCambioCompletarModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-400/40 flex items-center justify-center mx-auto mb-2.5 text-amber-300 text-base">⚠️</div>
       <div class="text-[14.5px] font-extrabold text-amber-200 mb-1.5">¿Cambiar código?</div>
@@ -170,17 +170,20 @@
   </div>
 
   <!-- 7. COPIAS DE SEGURIDAD -->
-  <div id="historialModal" class="modal-overlay" onclick="document.getElementById('historialModal').style.display='none'">
+  <div id="historialModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'historialModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="text-[14.5px] font-bold text-sky-400 mb-2.5">🕒 Copias</div>
       <div id="listaSnapshotsHistorial" class="flex flex-col gap-2"></div>
     </div>
   </div>
 
-  <!-- 8. PANEL MINIMALISTA DE POTENCIA -->
-  <div id="potenciaModal" class="modal-overlay" onclick="document.getElementById('potenciaModal').style.display='none'">
+  <!-- 8. PANEL SELECTOR DE POTENCIA -->
+  <div id="potenciaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'potenciaModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="text-[14.5px] font-bold text-zinc-100 mb-2.5">📷 Potencia</div>
+      <div class="flex justify-between items-center mb-2.5">
+        <span class="text-[14.5px] font-bold text-zinc-100">📷 Potencia</span>
+        <button type="button" class="mp-close-btn" onclick="document.getElementById('potenciaModal').style.display='none'" title="Cerrar">✕</button>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <button type="button" class="btn-cam-direct !min-h-[46px] !text-[12.5px]" onclick="elegirOpcionPotencia('HACER_FOTO')">📷 Cámara</button>
         <button type="button" class="btn-gal-wide !py-2.5 !text-[12.5px]" onclick="elegirOpcionPotencia('SUBIR_ARCHIVO')">🖼️ Galería</button>
@@ -193,7 +196,7 @@
   </div>
 
   <!-- 9. MINI-PANEL AÑADIR OTRA VISTA -->
-  <div id="addFotoModal" class="modal-overlay" onclick="document.getElementById('addFotoModal').style.display='none'">
+  <div id="addFotoModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'addFotoModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div id="tituloAddFotoModal" class="text-[14.5px] font-extrabold text-sky-400 mb-2.5">Añadir foto</div>
       <div class="grid grid-cols-2 gap-2">
@@ -475,9 +478,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.0"></script>
-  <script src="./ruleta.js?v=5.0"></script>
-  <script src="./mapa-dxf.js?v=5.0"></script>
-  <script src="./app.js?v=5.0"></script>
+  <script src="./core.js?v=5.1"></script>
+  <script src="./ruleta.js?v=5.1"></script>
+  <script src="./mapa-dxf.js?v=5.1"></script>
+  <script src="./app.js?v=5.1"></script>
 </body>
 </html>
