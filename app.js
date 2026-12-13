@@ -2432,6 +2432,7 @@ function construirHtmlThumbLocal(card, f) {
   const gridChipClass = card.tipo === "CTO" ? "view-chips-4" : "view-chips-3";
   const url = obtenerSrcFotoLocal(f);
 
+  // Vista previa instantánea 0 ms durante compresión (sin esqueleto bloqueante)
   if (f.cargando) {
     if (url) {
       return `
@@ -2569,6 +2570,7 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar, excludeFotoIdsSet 
     html += `<div class="mb-2.5">${window.FTTH_WHEEL.buildHtml(`card_${card.id}`)}</div>`;
   }
 
+  // Resolución directa de desacuerdo OCR vs plano .DXF en 📷 Caja
   if (esEnCaja && card.conflictoDxf) {
     const cf = card.conflictoDxf;
     const visOcr = formatearCodigoVisible(cf.ocrTipo, cf.ocrCodigo);
@@ -2705,6 +2707,7 @@ function renderTarjetas() {
 
   const cloudParaCargar = [];
 
+  // 1) Pestaña CAJA (separa fotos conflictivas en bloque visual «Incidencia» debajo)
   if (contCaja) {
     contCaja.innerHTML = "";
     if (APP_DATA.cajaCard) {
@@ -2723,6 +2726,7 @@ function renderTarjetas() {
     btnSubirCaja.textContent = `☁️ Subir ${hayCloudCaja ? plural(nNuevasCaja, "foto nueva", "fotos nuevas") : plural(nNuevasCaja, "foto", "fotos")}`;
   }
 
+  // 2) Pestaña LOTES
   if (contLotes) {
     contLotes.innerHTML = "";
     if (APP_DATA.lotesCards.length === 0) {
@@ -3246,7 +3250,7 @@ async function ejecutarPrecheckDuplicadosDrive() {
   } catch (_) {}
 }
 
-// ==================== SUBIDA (MODAL CON 👁️ VER ACTUAL + SUSTITUIR / MANTENER AMBAS / OMITIR) ====================
+// ==================== SUBIDA (MODAL CON 👁️ VER ACTUAL + SUSTITUIR / MANTENER / OMITIR) ====================
 function tieneSubidaNativaV4() {
   return Boolean(window.AndroidFTTH && typeof window.AndroidFTTH.enqueueUpload === "function");
 }
@@ -4223,6 +4227,7 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
       ? window.enfocarElementoEnMapa(puebloReal, codFinal, tipoFinal)
       : false;
 
+    // Respaldo solo si el elemento subido no tuviera coordenadas en el .DXF
     if (!centradoEnMapa) {
       APP_DATA.listado.pueblo = puebloReal;
       APP_DATA.listado.provincia = provReal;
@@ -4735,6 +4740,7 @@ function renderListadoExcel() {
 
   const todas = construirFilasListadoPueblo(APP_DATA.listado.pueblo);
 
+  // 1) MODO BUSCADOR
   if (APP_DATA.listado.busqueda) {
     const intent = parsearIntencionBusqueda(APP_DATA.listado.busqueda);
     const puntuadas = [];
@@ -4769,6 +4775,7 @@ function renderListadoExcel() {
     return;
   }
 
+  // 2) MODO POR NODO
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
   const elementosRedDist = todas.filter(f => f.tipo !== "EMPALME_RA");
 
@@ -4895,6 +4902,7 @@ function renderListadoExcel() {
     return;
   }
 
+  // NODO_DETALLE
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
