@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.9 — APP.JS (PARTE 1 DE 2)
-// Navegación nativa + Swipe horizontal sin conflictos, animaciones 200 ms,
-// Listado con auto-detección de Nodo por GPS (≤300 m), 📍 Cerca de mí y 2 cols
+// FTTH STUDIO PRO v5.0 — APP.JS (PARTE 1 DE 2)
+// Empuje simultáneo 3 pestañas + Listado en Ajustes, scrollTop=0 global,
+// Vista previa 0 ms, tubería EXIF->GPS->DXF->OCR (Cerrada primero), ✓ En Caja
 // ============================================================================
 
 const APP_DATA = {
@@ -17,6 +17,7 @@ const APP_DATA = {
   vaciarScopePendiente: "caja",
   ruletaAbiertaCardId: null,
   consolidacionPendienteOcr: false,
+  tabAnimTimer: null,
   blobCleanupTimer: null,
   blobUrls: new Map(),
   driveThumbUrls: new Map(),
@@ -29,19 +30,16 @@ const APP_DATA = {
   colaOffline: [],
   historial: [],
   navStack: [],
-  ultimoRefreshGpsListado: 0,
   notifPendiente: null,
   listado: {
     pueblo: localStorage.getItem("ftth_last_pueblo") || "Águilas",
     provincia: localStorage.getItem("ftth_last_prov") || "Murcia",
-    modoCerca: false,
     filtroEstado: "TODAS",
     busqueda: "",
     nivel: "ROOT", // ROOT | RA | NODOS | NODO_DETALLE
     nodoSeleccionado: null,
-    filtroCercanas: "TODAS",
     expandidoCodigo: null,
-    limiteCercanas: 60,
+    limiteBusqueda: 60,
     puebloElegidoManual: false,
     autoNodoAplicado: false,
     entradoPorGps: false,
@@ -51,7 +49,7 @@ const APP_DATA = {
   mlKitCallbacks: new Map()
 };
 
-const ORDEN_TABS = ["caja", "lotes", "mapa", "listado"];
+const ORDEN_TABS = ["caja", "lotes", "mapa"];
 
 const VISTAS_CTO = [
   { val: "Abierta", short: "Abi" },
@@ -64,14 +62,6 @@ const VISTAS_NO_CTO = [
   { val: "Abierta", short: "Abi" },
   { val: "Cerrada", short: "Cer" },
   { val: "Panorámica", short: "Pan" }
-];
-
-const FILTROS_CERCANAS = [
-  { key: "TODAS", label: "Todas" },
-  { key: "EMPALME_RA", label: "R.A." },
-  { key: "NODO", label: "Nodos" },
-  { key: "EMPALME_RD", label: "R.D." },
-  { key: "CTO", label: "CTO's" }
 ];
 
 function escapeJsAttr(str) {
@@ -114,6 +104,14 @@ function hayAlgunModalAbierto() {
     if (overlays[i].style.display === "flex") return true;
   }
   return false;
+}
+
+function resetearScrollVista(paneId) {
+  const el = document.getElementById(paneId);
+  if (el) {
+    el.scrollTop = 0;
+    requestAnimationFrame(() => { el.scrollTop = 0; });
+  }
 }
 
 // ==================== ARRANQUE INICIAL ====================
@@ -203,21 +201,14 @@ window.onGpsActualizado = function (gps) {
   if (typeof actualizarMarcadorUsuarioMapa === "function") {
     actualizarMarcadorUsuarioMapa(gps);
   }
-  actualizarBotonCercaDeMiUI();
-
-  if (FTTH_STATE.tabActual === "listado") {
-    if (!APP_DATA.listado.autoNodoAplicado && !APP_DATA.listado.puebloElegidoManual && !APP_DATA.listado.modoCerca && APP_DATA.listado.nivel === "ROOT") {
-      if (intentarAutoDetectarNodoEnListado()) {
-        cargarRegistroDrivePueblo(false);
-        return;
-      }
-    }
-    if (APP_DATA.listado.modoCerca && !APP_DATA.listado.expandidoCodigo) {
-      const now = Date.now();
-      if (now - APP_DATA.ultimoRefreshGpsListado >= 10000) {
-        APP_DATA.ultimoRefreshGpsListado = now;
-        renderListadoExcel();
-      }
+  if (
+    FTTH_STATE.tabActual === "listado" &&
+    !APP_DATA.listado.autoNodoAplicado &&
+    !APP_DATA.listado.puebloElegidoManual &&
+    APP_DATA.listado.nivel === "ROOT"
+  ) {
+    if (intentarAutoDetectarNodoEnListado()) {
+      cargarRegistroDrivePueblo(false);
     }
   }
 };
@@ -269,15 +260,14 @@ function configurarSwipeEntrePestanas() {
   document.addEventListener("touchstart", e => {
     tracking = false;
     if (e.touches.length !== 1) return;
-    if (FTTH_STATE.tabActual === "mapa") return;
+    if (FTTH_STATE.tabActual === "mapa" || FTTH_STATE.tabActual === "listado") return;
     if (hayAlgunModalAbierto() || APP_DATA.ruletaAbiertaCardId) return;
 
     const target = e.target;
     if (target && typeof target.closest === "function") {
       if (target.closest(
         "#vistaMapa, #mapaCercanos, .wheel-drawer, #zoomModal, .modal-overlay, " +
-        ".cercanas-filter-bar, .custom-dd-menu, .dots-menu, .app-nav, " +
-        "input, textarea, select"
+        ".custom-dd-menu, .dots-menu, .app-nav, input, textarea, select"
       )) {
         return;
       }
@@ -301,8 +291,7 @@ function configurarSwipeEntrePestanas() {
     const dx = e.changedTouches[0].clientX - startX;
     const dy = e.changedTouches[0].clientY - startY;
 
-    // Exige desplazamiento claramente horizontal (evita disparar al hacer scroll vertical)
-    if (Math.abs(dx) < 62 || Math.abs(dx) < Math.abs(dy) * 1.65) return;
+    if (Math.abs(dx) < 58 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
 
     const curIdx = ORDEN_TABS.indexOf(FTTH_STATE.tabActual);
     if (curIdx === -1) return;
@@ -325,16 +314,17 @@ function configurarDragDropYPortapapelesPC() {
     if (!z.el || z.el._ddBound) return;
     z.el._ddBound = true;
 
+    const box = z.el.querySelector(".box");
     z.el.addEventListener("dragover", e => {
       e.preventDefault();
-      z.el.classList.add("drop-active");
+      if (box) box.classList.add("drop-active");
     });
     z.el.addEventListener("dragleave", e => {
-      if (!z.el.contains(e.relatedTarget)) z.el.classList.remove("drop-active");
+      if (!z.el.contains(e.relatedTarget) && box) box.classList.remove("drop-active");
     });
     z.el.addEventListener("drop", async e => {
       e.preventDefault();
-      z.el.classList.remove("drop-active");
+      if (box) box.classList.remove("drop-active");
       const files = Array.from(e.dataTransfer?.files || []).filter(f => /^image\//i.test(f.type) || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
       if (!files.length) return;
 
@@ -407,7 +397,6 @@ function configurarAtajosTecladoModales() {
 function capturarEstadoNavActual() {
   return {
     tab: FTTH_STATE.tabActual,
-    modoCerca: Boolean(APP_DATA.listado.modoCerca),
     nivel: APP_DATA.listado.nivel,
     nodoSeleccionado: APP_DATA.listado.nodoSeleccionado
   };
@@ -417,7 +406,6 @@ function sonEstadosNavIguales(a, b) {
   if (!a || !b) return false;
   return (
     a.tab === b.tab &&
-    Boolean(a.modoCerca) === Boolean(b.modoCerca) &&
     a.nivel === b.nivel &&
     a.nodoSeleccionado === b.nodoSeleccionado
   );
@@ -438,14 +426,16 @@ function guardarPasoEnPilaNav() {
 function aplicarEstadoNav(st) {
   if (!st) return;
   const seguiaEnListado = FTTH_STATE.tabActual === "listado" && st.tab === "listado";
-  APP_DATA.listado.modoCerca = Boolean(st.modoCerca);
   APP_DATA.listado.nivel = st.nivel || "ROOT";
   APP_DATA.listado.nodoSeleccionado = st.nodoSeleccionado || null;
   APP_DATA.listado.expandidoCodigo = null;
   if (seguiaEnListado) APP_DATA.listado.animDir = "back";
 
   cambiarTab(st.tab || "caja", true);
-  if (FTTH_STATE.tabActual === "listado") renderListadoExcel();
+  if (FTTH_STATE.tabActual === "listado") {
+    resetearScrollVista("vistaListado");
+    renderListadoExcel();
+  }
 }
 
 window.retrocederPasoApp = function () {
@@ -454,14 +444,7 @@ window.retrocederPasoApp = function () {
     const inp = document.getElementById("inputBuscarListado");
     if (inp) inp.value = "";
     APP_DATA.listado.animDir = "back";
-    renderListadoExcel();
-    return true;
-  }
-
-  if (FTTH_STATE.tabActual === "listado" && APP_DATA.listado.modoCerca) {
-    APP_DATA.listado.modoCerca = false;
-    APP_DATA.listado.expandidoCodigo = null;
-    APP_DATA.listado.animDir = "back";
+    resetearScrollVista("vistaListado");
     renderListadoExcel();
     return true;
   }
@@ -472,6 +455,7 @@ window.retrocederPasoApp = function () {
     APP_DATA.listado.nodoSeleccionado = null;
     APP_DATA.listado.expandidoCodigo = null;
     APP_DATA.listado.animDir = "back";
+    resetearScrollVista("vistaListado");
     renderListadoExcel();
     return true;
   }
@@ -487,12 +471,14 @@ window.retrocederPasoApp = function () {
       APP_DATA.listado.nivel = "NODOS";
       APP_DATA.listado.nodoSeleccionado = null;
       APP_DATA.listado.animDir = "back";
+      resetearScrollVista("vistaListado");
       renderListadoExcel();
       return true;
     }
     if (APP_DATA.listado.nivel === "NODOS" || APP_DATA.listado.nivel === "RA") {
       APP_DATA.listado.nivel = "ROOT";
       APP_DATA.listado.animDir = "back";
+      resetearScrollVista("vistaListado");
       renderListadoExcel();
       return true;
     }
@@ -505,15 +491,26 @@ window.retrocederPasoApp = function () {
   return false;
 };
 
-// ==================== NAVEGACIÓN 4 PESTAÑAS CON TRANSICIÓN FLUIDA ====================
-function animarEntradaVista(el, dir) {
-  if (!el || !dir) return;
-  el.classList.remove("tab-anim-right", "tab-anim-left");
-  void el.offsetWidth;
-  el.classList.add(dir > 0 ? "tab-anim-right" : "tab-anim-left");
-  setTimeout(() => {
-    el.classList.remove("tab-anim-right", "tab-anim-left");
-  }, 220);
+// ==================== NAVEGACIÓN CON EMPUJE SIMULTÁNEO Y RESET DE SCROLL ====================
+function abrirListadoDesdeAjustes() {
+  const m = document.getElementById("pinAdminModal");
+  if (m) m.style.display = "none";
+  cambiarTab("listado");
+}
+
+function obtenerElementoVistaTab(tab) {
+  if (tab === "lotes") return document.getElementById("vistaLotes");
+  if (tab === "mapa") return document.getElementById("vistaMapa");
+  if (tab === "listado") return document.getElementById("vistaListado");
+  return document.getElementById("vistaCaja");
+}
+
+function limpiarClasesAnimPestanas() {
+  ["vistaCaja", "vistaLotes", "vistaMapa", "vistaListado"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove("is-leaving", "anim-in-right", "anim-out-left", "anim-in-left", "anim-out-right");
+  });
 }
 
 function cambiarTab(tab, omitirHistorial = false) {
@@ -525,9 +522,17 @@ function cambiarTab(tab, omitirHistorial = false) {
     guardarPasoEnPilaNav();
   }
 
+  clearTimeout(APP_DATA.tabAnimTimer);
+  limpiarClasesAnimPestanas();
+
   const prevIdx = ORDEN_TABS.indexOf(prevTab);
   const nextIdx = ORDEN_TABS.indexOf(tab);
-  const animDir = (cambioReal && prevIdx !== -1 && nextIdx !== -1) ? (nextIdx > prevIdx ? 1 : -1) : 0;
+  let animDir = 0;
+  if (cambioReal) {
+    if (prevIdx !== -1 && nextIdx !== -1) animDir = nextIdx > prevIdx ? 1 : -1;
+    else if (tab === "listado") animDir = 1;
+    else if (prevTab === "listado") animDir = -1;
+  }
 
   FTTH_STATE.tabActual = tab;
   document.body.classList.toggle("mode-mapa", tab === "mapa");
@@ -535,21 +540,27 @@ function cambiarTab(tab, omitirHistorial = false) {
   document.getElementById("tabCaja")?.classList.toggle("active", tab === "caja");
   document.getElementById("tabLotes")?.classList.toggle("active", tab === "lotes");
   document.getElementById("tabMapa")?.classList.toggle("active", tab === "mapa");
-  document.getElementById("tabListado")?.classList.toggle("active", tab === "listado");
 
-  const vistas = {
-    caja: document.getElementById("vistaCaja"),
-    lotes: document.getElementById("vistaLotes"),
-    mapa: document.getElementById("vistaMapa"),
-    listado: document.getElementById("vistaListado")
-  };
+  const prevEl = obtenerElementoVistaTab(prevTab);
+  const nextEl = obtenerElementoVistaTab(tab);
 
-  Object.keys(vistas).forEach(k => {
-    if (vistas[k]) vistas[k].style.display = k === tab ? "block" : "none";
+  ["vistaCaja", "vistaLotes", "vistaMapa", "vistaListado"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el !== nextEl) el.classList.remove("is-active");
   });
 
-  if (animDir !== 0 && vistas[tab]) {
-    animarEntradaVista(vistas[tab], animDir);
+  if (nextEl) {
+    nextEl.classList.add("is-active");
+    nextEl.scrollTop = 0;
+    requestAnimationFrame(() => { nextEl.scrollTop = 0; });
+  }
+
+  if (cambioReal && animDir !== 0 && prevEl && nextEl && prevEl !== nextEl) {
+    prevEl.classList.add("is-leaving", animDir > 0 ? "anim-out-left" : "anim-out-right");
+    nextEl.classList.add(animDir > 0 ? "anim-in-right" : "anim-in-left");
+    APP_DATA.tabAnimTimer = setTimeout(() => {
+      limpiarClasesAnimPestanas();
+    }, 225);
   }
 
   cerrarFlotantes();
@@ -562,12 +573,11 @@ function cambiarTab(tab, omitirHistorial = false) {
       iniciarOMostrarMapa();
       setTimeout(() => {
         if (typeof _leafletMap !== "undefined" && _leafletMap) _leafletMap.invalidateSize();
-      }, 230);
+      }, 240);
     }
   } else if (tab === "listado") {
     intentarAutoDetectarNodoEnListado();
     actualizarEtiquetaPuebloListado();
-    actualizarBotonCercaDeMiUI();
     cargarRegistroDrivePueblo(false);
   }
 }
@@ -705,26 +715,43 @@ function abrirCamaraEnTarjetaLote(cardId) {
   if (cam) cam.click();
 }
 
-// ==================== PUENTE GALERÍA NATIVA CON FOTOS YA CARGADAS MARCADAS ====================
+function abrirGaleriaEnTarjetaLote(cardId) {
+  const card = APP_DATA.lotesCards.find(c => c.id === cardId);
+  if (!card) return;
+  APP_DATA.targetScopeInput = "lotes";
+  APP_DATA.targetCardIdInput = card.id;
+  APP_DATA.proximaFotoEsExtra = false;
+  sincronizarContextoGaleriaNativa(card.id);
+  const inp = document.getElementById("cardGalMultiInput");
+  if (inp) inp.click();
+}
+
+// ==================== PUENTE GALERÍA NATIVA (MARCA CLARA "✓ En Caja") ====================
 function sincronizarContextoGaleriaNativa(targetCardId = null) {
   if (!window.AndroidFTTH || typeof window.AndroidFTTH.setLoadedPhotosContext !== "function") return;
   try {
     const items = [];
     todasLasTarjetas().forEach(c => {
-      const etiqueta = c.codigo ? formatearCodigoVisible(c.tipo, c.codigo) : "Otra caja";
+      const esCaja = esTarjetaEnCaja(c.id);
+      const etiqueta = esCaja
+        ? "✓ En Caja"
+        : (c.codigo ? formatearCodigoVisible(c.tipo, c.codigo) : "En Lotes");
       c.fotos.filter(f => !f.cargando).forEach(f => {
+        const esMismoDestino = Boolean(targetCardId && c.id === targetCardId);
         items.push({
           mediaId: Number(f.mediaId || 0),
           fileName: String(f.fileName || ""),
           dateMs: Number(f.dateMs || 0),
           cardId: c.id,
-          label: targetCardId && c.id === targetCardId ? "En esta caja" : etiqueta,
-          inTarget: Boolean(targetCardId && c.id === targetCardId)
+          inCaja: esCaja,
+          label: esMismoDestino ? (esCaja ? "✓ En Caja" : "En esta caja") : etiqueta,
+          inTarget: esMismoDestino
         });
       });
     });
     window.AndroidFTTH.setLoadedPhotosContext(JSON.stringify({
       targetCardId: targetCardId || "",
+      targetScope: APP_DATA.targetScopeInput || "caja",
       items
     }));
   } catch (_) {}
@@ -794,7 +821,7 @@ function anadirOtraFotoMismaVista(cardId, vista) {
   if (!card) return;
   APP_DATA.addFotoCtx = { mode: "EXTRA_VISTA", cardId, vista, scope: esTarjetaEnCaja(cardId) ? "caja" : "lotes" };
   document.getElementById("tituloAddFotoModal").textContent = `Añadir otra ${vista}`;
-  document.getElementById("addFotoModal").style.display = "flex";
+  abrirModalResetScroll("addFotoModal");
 }
 
 function elegirOrigenAddFoto(origen) {
@@ -825,7 +852,7 @@ function abrirModalPotenciaMinimalista(card) {
   if (candidatas.length > 0) {
     wrap.style.display = "block";
     candidatas.forEach(f => {
-      const url = APP_DATA.blobUrls.get(f.blobId) || "";
+      const url = obtenerSrcFotoLocal(f);
       const btn = document.createElement("div");
       btn.className = "pot-thumb-btn" + (f.usarParaPotencia ? " active" : "");
       btn.innerHTML = `
@@ -848,7 +875,7 @@ function abrirModalPotenciaMinimalista(card) {
     wrap.style.display = "none";
   }
 
-  document.getElementById("potenciaModal").style.display = "flex";
+  abrirModalResetScroll("potenciaModal");
 }
 
 function elegirOpcionPotencia(opcion) {
@@ -884,8 +911,7 @@ function pedirConfirmacionCerrarCaja(cardId) {
       : "Se quitará esta caja.";
   }
 
-  const modal = document.getElementById("confirmarCerrarCajaModal");
-  if (modal) modal.style.display = "flex";
+  abrirModalResetScroll("confirmarCerrarCajaModal");
 }
 
 async function ejecutarCerrarCajaConfirmada() {
@@ -913,7 +939,7 @@ async function ejecutarCerrarCajaConfirmada() {
   mostrarToast("Caja cerrada");
 }
 
-// ==================== CREACIÓN DE TARJETAS, ANTI-DUPLICADOS E INSERCIÓN ====================
+// ==================== CREACIÓN DE TARJETAS, VISTA PREVIA 0 MS Y TUBERÍA INTELIGENTE ====================
 function crearTarjetaNueva(opts = {}) {
   const tipo = opts.tipo || "CTO";
   const numNodo = opts.numNodo || 1;
@@ -940,6 +966,8 @@ function crearTarjetaNueva(opts = {}) {
     dxfAsignado: Boolean(opts.dxfAsignado),
     separadaManual: Boolean(opts.separadaManual),
     relecturaForzada: false,
+    dxfConflictoIgnoradoPara: "",
+    conflictoDxf: null,
     folderId: opts.folderId || "",
     folderUrl: opts.folderUrl || "",
     cloudCargando: false,
@@ -966,6 +994,19 @@ function asegurarBlobUrl(blobId, blob) {
   return url;
 }
 
+function obtenerSrcFotoLocal(f) {
+  if (!f) return "";
+  if (f.blobId && APP_DATA.blobUrls.has(f.blobId)) return APP_DATA.blobUrls.get(f.blobId);
+  return f.previewUrlTemp || "";
+}
+
+function liberarPreviewTempFoto(f) {
+  if (f && f.previewUrlTemp) {
+    try { URL.revokeObjectURL(f.previewUrlTemp); } catch (_) {}
+    delete f.previewUrlTemp;
+  }
+}
+
 function obtenerVistasHechasDeCard(card) {
   const hechas = new Set();
   if (!card) return hechas;
@@ -987,30 +1028,31 @@ function obtenerVistasHechasDeCard(card) {
   return hechas;
 }
 
-function esFotoDuplicadaEnSesion(fotoNueva, excluirId) {
+function buscarDuplicadoEnSesion(fotoNueva, excluirId) {
   const newName = normTexto(fotoNueva.fileName);
   const newSize = Number(fotoNueva.fileSize || 0);
   const newMid = Number(fotoNueva.mediaId || 0);
 
   for (const c of todasLasTarjetas()) {
+    const enCaja = esTarjetaEnCaja(c.id);
     for (const f of c.fotos) {
       if (f.id === excluirId || f.cargando) continue;
 
-      if (newMid > 0 && Number(f.mediaId || 0) === newMid) return true;
+      if (newMid > 0 && Number(f.mediaId || 0) === newMid) return { duplicada: true, enCaja };
 
       const fName = normTexto(f.fileName);
       const fSize = Number(f.fileSize || 0);
       if (newName && fName === newName && newSize > 0 && fSize === newSize) {
-        if (Math.abs((f.dateMs || 0) - (fotoNueva.dateMs || 0)) <= 5000) return true;
-        if (fotoNueva.dHash && f.dHash && distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 6) return true;
+        if (Math.abs((f.dateMs || 0) - (fotoNueva.dateMs || 0)) <= 5000) return { duplicada: true, enCaja };
+        if (fotoNueva.dHash && f.dHash && distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 6) return { duplicada: true, enCaja };
       }
 
       if (fotoNueva.dHash && f.dHash && typeof distanciaHammingHex === "function") {
-        if (distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 4) return true;
+        if (distanciaHammingHex(fotoNueva.dHash, f.dHash) <= 4) return { duplicada: true, enCaja };
       }
     }
   }
-  return false;
+  return { duplicada: false, enCaja: false };
 }
 
 function extraerMetaNombreArchivo(rawName) {
@@ -1027,6 +1069,17 @@ async function archivosSeleccionados(event, origen) {
   await procesarListaDeArchivos(files, origen, APP_DATA.vistaPendienteInput || "Cerrada", null);
 }
 
+function actualizarHintOcrActivo(texto) {
+  const hC = document.getElementById("ocrStatusHintCaja");
+  const hL = document.getElementById("ocrStatusHintLotes");
+  if (hC) hC.textContent = texto;
+  if (hL) {
+    hL.textContent = texto;
+    hL.style.display = texto ? "inline" : "none";
+  }
+}
+
+// TUBERÍA OBLIGATORIA: 1) Hora EXIF -> 2) GPS -> 3) Cruce .DXF offline -> 4) Vista previa 0ms + compresión -> 5) OCR priorizando Cerrada
 async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) {
   const esExtra = APP_DATA.proximaFotoEsExtra;
   const scope = APP_DATA.targetScopeInput || (FTTH_STATE.tabActual === "lotes" ? "lotes" : "caja");
@@ -1039,9 +1092,9 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   const esCamaraEnLote = !esEnCaja && origen === "CAMARA" && Boolean(targetCardId);
   const esAutoVista = vistaFija === "AUTO_LOTE" || esPaqueteLotes || origen === "CARD_MULTI";
 
-  const hint = document.getElementById(esEnCaja ? "ocrStatusHintCaja" : "ocrStatusHintLotes");
-  if (hint && files.length > 1) hint.textContent = "⏳ Leyendo hora y GPS...";
+  if (files.length > 1) actualizarHintOcrActivo("⏳ Leyendo EXIF...");
 
+  // 1) Lectura EXIF en paralelo
   const entradas = await Promise.all(files.map(async (file, idx) => {
     const exif = (exifOverrides && exifOverrides[idx]) || await leerExifFoto(file);
     if (origen === "CAMARA" && exif.lat === null && FTTH_STATE.gpsLive.ok) {
@@ -1057,6 +1110,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     };
   }));
 
+  // 1B) Ordenación estricta por hora EXIF
   if (entradas.length > 1) {
     const tienenExifReal = entradas.some(e => e.exif.hasExifDate);
     if (tienenExifReal) {
@@ -1071,10 +1125,38 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     }
   }
 
+  // Filtrado inmediato de duplicados obvios (nombre + tamaño + mediaId) antes de crear placeholders
+  const entradasFiltradas = [];
+  let dupEnCajaCount = 0;
+  let dupOtrosCount = 0;
+
+  for (const ent of entradas) {
+    const checkPre = buscarDuplicadoEnSesion({
+      fileName: ent.fileName,
+      fileSize: ent.exif.fileSize || ent.file.size || 0,
+      dateMs: ent.exif.dateMs,
+      mediaId: ent.mediaId,
+      dHash: ""
+    }, "");
+    if (checkPre.duplicada) {
+      if (checkPre.enCaja && !esEnCaja) dupEnCajaCount++;
+      else dupOtrosCount++;
+      continue;
+    }
+    entradasFiltradas.push(ent);
+  }
+
+  if (entradasFiltradas.length === 0) {
+    actualizarHintOcrActivo("");
+    if (dupEnCajaCount > 0) mostrarToast("⚠️ Ya está añadida en la pestaña Caja", 3400);
+    else if (dupOtrosCount > 0) mostrarToast(`⚠️ ${plural(dupOtrosCount, "foto repetida omitida", "fotos repetidas omitidas")}`, 3200);
+    return;
+  }
+
   let cardAterrizaje = null;
   if (esEnCaja) {
     if (!APP_DATA.cajaCard) {
-      APP_DATA.cajaCard = crearTarjetaNueva({ lat: entradas[0]?.exif?.lat ?? null, lng: entradas[0]?.exif?.lng ?? null });
+      APP_DATA.cajaCard = crearTarjetaNueva({ lat: entradasFiltradas[0]?.exif?.lat ?? null, lng: entradasFiltradas[0]?.exif?.lng ?? null });
     }
     cardAterrizaje = APP_DATA.cajaCard;
   } else if (targetCardId) {
@@ -1092,6 +1174,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   };
   const libresIni = libresEnCard(cardAterrizaje);
 
+  // 2) Agrupación por GPS (≤25 m) y margen horario (≤5 min)
   const encajaEnCardPorGpsYHora = (card, exif) => {
     const ref = card.fotos[card.fotos.length - 1];
     if (!ref) return true;
@@ -1103,7 +1186,8 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     return true;
   };
 
-  const placeholders = entradas.map((ent, idx) => {
+  // Crear placeholders con vista previa INSTANTÁNEA (0 ms ObjectURL) + 3) Cruce .DXF offline inmediato
+  const placeholders = entradasFiltradas.map((ent, idx) => {
     let destCard = cardAterrizaje;
 
     if (esPaqueteLotes) {
@@ -1131,10 +1215,14 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       vistaIni = libresIni[idx] || cicloDefault[idx % cicloDefault.length];
     }
 
+    let previewUrl = "";
+    try { previewUrl = URL.createObjectURL(ent.file); } catch (_) {}
+
     const fotoObj = {
       id: generarUid("f"),
       clientUploadId: generarUid("up"),
       blobId: "",
+      previewUrlTemp: previewUrl,
       cargando: true,
       vista: vistaIni,
       vistaFijadaManual: !esAutoVista && !esCamaraEnLote,
@@ -1163,28 +1251,32 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
 
     destCard.fotos.push(fotoObj);
     completarGpsYPuebloDeCard(destCard, fotoObj);
+    evaluarCruceDxfDeTarjeta(destCard);
     return { ent, fotoObj, card: destCard };
   });
 
   APP_DATA.lotesCards.forEach(c => { delete c._esDeEsteLote; });
 
-  if (hint) hint.textContent = `⏳ Preparando 1/${placeholders.length}...`;
+  // Render inmediato con vista previa 0 ms + código DXF offline ya asignado
   renderTarjetas();
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
+  // 4) Compresión fluida (actualizando solo cada miniatura individual)
   const fotosListas = [];
-  let duplicadasOmitidas = 0;
 
   for (let i = 0; i < placeholders.length; i++) {
     const { ent, fotoObj, card } = placeholders[i];
-    if (hint) hint.textContent = `⏳ Preparando ${i + 1}/${placeholders.length}...`;
+    if (placeholders.length > 1) actualizarHintOcrActivo(`⏳ Optimizando ${i + 1}/${placeholders.length}...`);
 
     try {
       const comp = await comprimirImagenDoble(ent.file);
       fotoObj.dHash = comp.dHash || "";
 
-      if (esFotoDuplicadaEnSesion(fotoObj, fotoObj.id)) {
-        duplicadasOmitidas++;
+      const dupCheck = buscarDuplicadoEnSesion(fotoObj, fotoObj.id);
+      if (dupCheck.duplicada) {
+        if (dupCheck.enCaja && !esEnCaja) dupEnCajaCount++;
+        else dupOtrosCount++;
+        liberarPreviewTempFoto(fotoObj);
         const locDup = buscarFotoEnTarjetas(fotoObj.id);
         if (locDup) locDup.card.fotos = locDup.card.fotos.filter(x => x.id !== fotoObj.id);
         const dupDom = document.getElementById(`thumbWrap_${fotoObj.id}`);
@@ -1195,6 +1287,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       const blobId = generarUid("blob");
       await idbSet("blobs", blobId, comp.blob);
       asegurarBlobUrl(blobId, comp.blob);
+      liberarPreviewTempFoto(fotoObj);
 
       fotoObj.blobId = blobId;
       fotoObj.esBorrosa = comp.blurScore < 35;
@@ -1207,6 +1300,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
 
       actualizarMiniaturaUnicaDOM(card, fotoObj);
     } catch (_) {
+      liberarPreviewTempFoto(fotoObj);
       const loc = buscarFotoEnTarjetas(fotoObj.id);
       if (loc) loc.card.fotos = loc.card.fotos.filter(x => x.id !== fotoObj.id);
       const errDom = document.getElementById(`thumbWrap_${fotoObj.id}`);
@@ -1216,8 +1310,15 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     await new Promise(r => setTimeout(r, 0));
   }
 
-  if (duplicadasOmitidas > 0) {
-    mostrarToast(`⚠️ ${plural(duplicadasOmitidas, "foto repetida omitida", "fotos repetidas omitidas")}`, 3400);
+  if (dupEnCajaCount > 0) {
+    mostrarToast(
+      dupEnCajaCount === 1
+        ? "⚠️ Ya está añadida en la pestaña Caja"
+        : `⚠️ ${dupEnCajaCount} fotos ya están añadidas en la pestaña Caja`,
+      3600
+    );
+  } else if (dupOtrosCount > 0) {
+    mostrarToast(`⚠️ ${plural(dupOtrosCount, "foto repetida omitida", "fotos repetidas omitidas")}`, 3200);
   }
 
   if (APP_DATA.cajaCard && APP_DATA.cajaCard.fotos.length === 0 && !(APP_DATA.cajaCard.cloudFotos && APP_DATA.cajaCard.cloudFotos.length > 0) && !APP_DATA.cajaCard.mantenerVacia) {
@@ -1231,15 +1332,22 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
   await guardarSnapshotHistorial();
   await guardarSesionYRender();
 
+  // 5) OCR priorizando siempre vista Cerrada primero
   if (fotosListas.length > 0) {
-    const jobs = fotosListas.map(f => ({
+    const prioOcr = f => {
+      if (f.vista === "Cerrada") return 0;
+      if (f.vista === "Abierta") return 1;
+      return 2;
+    };
+    const ordenadasOcr = [...fotosListas].sort((a, b) => prioOcr(a) - prioOcr(b));
+    const jobs = ordenadasOcr.map(f => ({
       fotoId: f.id,
       origen,
       esPaquete: esAutoVista || esCamaraEnLote
     }));
     encolarFotosParaOcr(jobs);
-  } else if (hint) {
-    hint.textContent = "";
+  } else {
+    actualizarHintOcrActivo("");
   }
 }
 
@@ -1250,7 +1358,7 @@ function completarGpsYPuebloDeCard(card, fotoObj) {
     card.lng = fotoObj.lng;
   }
   if (card.lat === null) {
-    const fConGps = (card.fotos || []).find(f => !f.cargando && f.lat !== null && f.lng !== null);
+    const fConGps = (card.fotos || []).find(f => f.lat !== null && f.lng !== null);
     if (fConGps) {
       card.lat = fConGps.lat;
       card.lng = fConGps.lng;
@@ -1266,7 +1374,7 @@ function completarGpsYPuebloDeCard(card, fotoObj) {
   }
 }
 
-// ==================== MOTOR OCR SECUENCIAL (ML KIT + GEMINI 3.5 FLASH LITE x3) ====================
+// ==================== MOTOR OCR SECUENCIAL (PRIORIDAD CERRADA · ML KIT + GEMINI x3) ====================
 function llamarMlKitNativo(base64) {
   return new Promise(resolve => {
     if (!window.AndroidFTTH || typeof window.AndroidFTTH.ocrBase64 !== "function") {
@@ -1319,14 +1427,15 @@ function encolarFotosParaOcr(lista) {
   lista.forEach(item => {
     if (!enCola.has(item.fotoId)) APP_DATA.ocrQueue.push(item);
   });
+  // Priorizar siempre Cerrada -> Abierta -> resto
+  APP_DATA.ocrQueue.sort((a, b) => {
+    const fa = buscarFotoEnTarjetas(a.fotoId)?.foto;
+    const fb = buscarFotoEnTarjetas(b.fotoId)?.foto;
+    const pa = fa?.vista === "Cerrada" ? 0 : (fa?.vista === "Abierta" ? 1 : 2);
+    const pb = fb?.vista === "Cerrada" ? 0 : (fb?.vista === "Abierta" ? 1 : 2);
+    return pa - pb;
+  });
   if (!APP_DATA.ocrRunning) procesarColaOcr();
-}
-
-function actualizarHintOcrActivo(texto) {
-  const hC = document.getElementById("ocrStatusHintCaja");
-  const hL = document.getElementById("ocrStatusHintLotes");
-  if (hC) hC.textContent = texto;
-  if (hL) hL.textContent = texto;
 }
 
 async function procesarColaOcr() {
@@ -1555,7 +1664,7 @@ function recogerRelecturasAbiertaPorConflicto() {
   return jobs;
 }
 
-// ==================== DETECCIÓN Y 3 ACCIONES PARA FOTO DESAJUSTADA EN PESTAÑA CAJA ====================
+// ==================== RESOLUCIÓN VISUAL DE CONFLICTOS EN PESTAÑA CAJA ====================
 function detectarFotosDesajustadasEnCaja(card) {
   if (!card || !esTarjetaEnCaja(card.id)) return [];
   const listas = card.fotos.filter(f => !f.cargando && !f.desajusteIgnorado);
@@ -1571,8 +1680,7 @@ function detectarFotosDesajustadasEnCaja(card) {
       const esAbiertaMismoSitio =
         fCer && f.vista === "Abierta" && fCer.ocrCodigo === card.codigo && estanEnMismoSitioYRango5Min(fCer, f);
       if (!esAbiertaMismoSitio) {
-        const elemFoto = textoConArticuloElemento(f.ocrTipo || "CTO", f.ocrCodigo);
-        motivo = `parece de ${elemFoto}`;
+        motivo = `Parece ${formatearCodigoVisible(f.ocrTipo || "CTO", f.ocrCodigo)}`;
       }
     }
     if (!motivo && f.lat !== null && f.lng !== null) {
@@ -1580,7 +1688,7 @@ function detectarFotosDesajustadasEnCaja(card) {
       const refLng = card.lng !== null ? card.lng : (fRefGps ? fRefGps.lng : null);
       if (refLat !== null && refLng !== null) {
         const d = distanciaMetros(f.lat, f.lng, refLat, refLng);
-        if (d > 45) motivo = `está a ${formatearDistanciaHumana(d)} de esta caja`;
+        if (d > 45) motivo = `A ${formatearDistanciaHumana(d)} de esta caja`;
       }
     }
     if (motivo) desajustadas.push({ foto: f, motivo });
@@ -1644,6 +1752,35 @@ async function pasarFotoDeCajaALotes(cardId, fotoId) {
 async function descartarFotoDesajustada(cardId, fotoId) {
   await eliminarFotoLocal(cardId, fotoId);
   mostrarToast("Foto descartada");
+}
+
+function resolverConflictoDxfCambiar(cardId, codigoDxf) {
+  const card = buscarTarjetaPorId(cardId);
+  const info = normalizarCodigoStrict(codigoDxf);
+  if (!card || !info) return;
+
+  card.tipo = info.tipo;
+  card.numNodo = info.numNodo;
+  card.numCaja = info.numCaja;
+  if (info.prefijo) card.prefijoRA = info.prefijo;
+  card.codigo = info.codigo;
+  card.editadoManual = true;
+  card.dxfConflictoIgnoradoPara = info.codigo;
+  card.conflictoDxf = null;
+  evaluarCruceDxfDeTarjeta(card);
+  if (!esTarjetaEnCaja(card.id)) fusionarTarjetasLotesSiCorresponde(card.id);
+  guardarSesionYRender();
+  programarPrecheckDuplicadosDrive(400);
+  mostrarToast(`Cambiada a ${formatearCodigoVisible(info.tipo, info.codigo)}`);
+}
+
+function resolverConflictoDxfMantener(cardId) {
+  const card = buscarTarjetaPorId(cardId);
+  if (!card) return;
+  card.dxfConflictoIgnoradoPara = card.codigo || "";
+  card.conflictoDxf = null;
+  evaluarCruceDxfDeTarjeta(card);
+  guardarSesionYRender();
 }
 
 // ==================== CONSOLIDACIÓN POST-OCR Y FUSIÓN EN LOTES ====================
@@ -2037,7 +2174,7 @@ function recalcularIdentidadYAlertasTarjeta(card) {
   }
 
   if (card.lat === null || card.lng === null) {
-    const fGps = card.fotos.find(f => !f.cargando && f.lat !== null && f.lng !== null);
+    const fGps = card.fotos.find(f => f.lat !== null && f.lng !== null);
     if (fGps) {
       card.lat = fGps.lat;
       card.lng = fGps.lng;
@@ -2050,10 +2187,12 @@ function recalcularIdentidadYAlertasTarjeta(card) {
 function evaluarCruceDxfDeTarjeta(card) {
   const alertas = [];
   card.candidatosCercanos = [];
+  card.conflictoDxf = null;
 
+  const enCaja = esTarjetaEnCaja(card.id);
   const fCer = card.fotos.find(x => !x.cargando && x.vista === "Cerrada" && x.ocrCodigo);
   const fAbi = card.fotos.find(x => !x.cargando && x.vista === "Abierta" && x.ocrCodigo);
-  if (fCer && fAbi && fCer.ocrCodigo !== fAbi.ocrCodigo && !esTarjetaEnCaja(card.id)) {
+  if (fCer && fAbi && fCer.ocrCodigo !== fAbi.ocrCodigo && !enCaja) {
     if (!estanEnMismoSitioYRango5Min(fCer, fAbi)) {
       alertas.push(`Fotos mezcladas: Cerrada es ${fCer.ocrCodigo} y Abierta es ${fAbi.ocrCodigo}.`);
     }
@@ -2090,28 +2229,44 @@ function evaluarCruceDxfDeTarjeta(card) {
       const mapaPueblo = FTTH_STATE.diccionarioGps.porPueblo?.[card.pueblo] || {};
       const tieneDxfPueblo = Object.keys(mapaPueblo).length > 0;
       const cercanos40 = (resGps.cercanos || []).filter(c => c.pueblo === card.pueblo && c.dist <= 40);
-      const hayOcrValido = card.fotos.some(f => Boolean(f.ocrCodigo));
+      const fotoOcrOrigen = card.fotos.find(f => !f.cargando && f.ocrCodigo === card.codigo)
+        || card.fotos.find(f => !f.cargando && Boolean(f.ocrCodigo));
 
-      if (hayOcrValido && card.codigo && tieneDxfPueblo) {
+      if (fotoOcrOrigen && card.codigo && tieneDxfPueblo) {
         const ptLeido = mapaPueblo[card.codigo];
         const elemActual = textoConArticuloElemento(card.tipo, card.codigo);
         const elemActualCap = elemActual.charAt(0).toUpperCase() + elemActual.slice(1);
+        const distAlLeido = ptLeido ? distanciaMetros(lat, lng, ptLeido.lat, ptLeido.lng) : null;
+        const hayDesacuerdo = !ptLeido || distAlLeido > 80;
 
-        if (!ptLeido) {
-          const masCerc = cercanos40[0];
-          const suf = masCerc ? ` Aquí marca ${textoConArticuloElemento(masCerc.tipo, masCerc.codigo)}.` : "";
-          alertas.push(`${elemActualCap} no está en el plano de ${card.pueblo}.${suf}`);
-        } else {
-          const distAlLeido = distanciaMetros(lat, lng, ptLeido.lat, ptLeido.lng);
-          if (distAlLeido > 80) {
-            const masCerc = cercanos40[0];
-            const suf = masCerc
-              ? ` Aquí debería estar ${textoConArticuloElemento(masCerc.tipo, masCerc.codigo)} (a ${formatearDistanciaHumana(masCerc.dist)}).`
-              : "";
-            alertas.push(`Según plano ${elemActual} está a ${formatearDistanciaHumana(distAlLeido)}.${suf}`);
+        if (hayDesacuerdo) {
+          const masCerc = cercanos40[0] || null;
+          if (enCaja && masCerc && card.dxfConflictoIgnoradoPara !== card.codigo) {
+            card.conflictoDxf = {
+              fotoId: fotoOcrOrigen.id,
+              fotoVista: fotoOcrOrigen.vista,
+              ocrCodigo: card.codigo,
+              ocrTipo: card.tipo,
+              dxfCodigo: masCerc.codigo,
+              dxfTipo: masCerc.tipo || "CTO",
+              dxfDist: Math.round(masCerc.dist),
+              motivo: !ptLeido
+                ? `no está en ${card.pueblo}`
+                : `está a ${formatearDistanciaHumana(distAlLeido)}`
+            };
+          } else if (card.dxfConflictoIgnoradoPara !== card.codigo) {
+            if (!ptLeido) {
+              const suf = masCerc ? ` Aquí marca ${textoConArticuloElemento(masCerc.tipo, masCerc.codigo)}.` : "";
+              alertas.push(`${elemActualCap} no está en el plano de ${card.pueblo}.${suf}`);
+            } else {
+              const suf = masCerc
+                ? ` Aquí debería estar ${textoConArticuloElemento(masCerc.tipo, masCerc.codigo)} (a ${formatearDistanciaHumana(masCerc.dist)}).`
+                : "";
+              alertas.push(`Según plano ${elemActual} está a ${formatearDistanciaHumana(distAlLeido)}.${suf}`);
+            }
           }
         }
-      } else if (!hayOcrValido && !card.editadoManual && !card.bloqueadaCompletar && cercanos40.length > 0) {
+      } else if (!fotoOcrOrigen && !card.editadoManual && !card.bloqueadaCompletar && cercanos40.length > 0) {
         if (cercanos40.length === 1 && cercanos40[0].dist <= 35) {
           const unico = cercanos40[0];
           const info = normalizarCodigoStrict(unico.codigo);
@@ -2163,6 +2318,8 @@ async function leerTarjetaConIA(cardId) {
     card.editadoManual = false;
     card.separadaManual = false;
     card.dxfAsignado = false;
+    card.dxfConflictoIgnoradoPara = "";
+    card.conflictoDxf = null;
     card.relecturaForzada = !esTarjetaEnCaja(card.id);
     if (fConGps) {
       card.pueblo = "";
@@ -2272,23 +2429,36 @@ function construirHtmlTituloBotonCard(card) {
 function construirHtmlThumbLocal(card, f) {
   const vistasDisp = card.tipo === "CTO" ? VISTAS_CTO : VISTAS_NO_CTO;
   const gridChipClass = card.tipo === "CTO" ? "view-chips-4" : "view-chips-3";
+  const url = obtenerSrcFotoLocal(f);
 
+  // Vista previa instantánea 0 ms durante compresión (sin esqueleto bloqueante)
   if (f.cargando) {
+    if (url) {
+      return `
+        <div id="thumbWrap_${f.id}" class="thumb-card">
+          <span class="prep-mini-badge">⏳ Opt.</span>
+          <img src="${url}" />
+          <div class="text-[10px] text-zinc-400 text-center mt-1.5 font-semibold truncate">${escapeHtml(f.vista)}</div>
+        </div>
+      `;
+    }
     return `
       <div id="thumbWrap_${f.id}" class="thumb-card">
-        <div class="thumb-skeleton">⏳ Prep.</div>
+        <div class="thumb-skeleton">⏳ Opt.</div>
         <div class="text-[10px] text-zinc-400 text-center mt-1.5 font-mono truncate">${escapeHtml(f.fileName || "Cargando...")}</div>
       </div>
     `;
   }
 
-  const url = APP_DATA.blobUrls.get(f.blobId) || "";
+  const esConfDxf = Boolean(card.conflictoDxf && card.conflictoDxf.fotoId === f.id);
   let badgeOcr = "";
   if (f.ocrEstado === "leyendo") {
     badgeOcr = `<span class="ocr-badge">⏳ OCR</span>`;
   } else if (f.ocrEstado === "ok" && f.ocrCodigo) {
     const badgeTxt = formatearCodigoVisible(f.ocrTipo, f.ocrCodigo);
-    badgeOcr = `<button type="button" class="ocr-badge clickable" title="Aplicar código" onclick="event.stopPropagation(); aplicarCodigoDesdeBadgeOcr('${card.id}', '${f.id}')">${escapeHtml(badgeTxt)}</button>`;
+    const extraCls = esConfDxf ? " dxf-warn" : "";
+    const pref = esConfDxf ? "⚠️ " : "";
+    badgeOcr = `<button type="button" class="ocr-badge clickable${extraCls}" title="Aplicar código" onclick="event.stopPropagation(); aplicarCodigoDesdeBadgeOcr('${card.id}', '${f.id}')">${pref}${escapeHtml(badgeTxt)}</button>`;
   } else if (f.ocrEstado === "descartado") {
     badgeOcr = `<span class="ocr-badge err" onclick="event.stopPropagation(); mostrarDetalleOcrFoto('${card.id}', '${f.id}')">⚠️ Inválido</span>`;
   } else if (f.ocrEstado === "error") {
@@ -2316,8 +2486,12 @@ function construirHtmlThumbLocal(card, f) {
     ? `<div onclick="separarFotoANuevaTarjeta('${card.id}', '${f.id}')">✂️ Separar en caja nueva</div>`
     : "";
 
+  const cardClasses = ["thumb-card"];
+  if (f.esBorrosa) cardClasses.push("blurry-warn");
+  if (esConfDxf) cardClasses.push("dxf-conflict");
+
   return `
-    <div id="thumbWrap_${f.id}" class="thumb-card ${f.esBorrosa ? "blurry-warn" : ""}">
+    <div id="thumbWrap_${f.id}" class="${cardClasses.join(" ")}">
       ${badgeOcr}
       ${badgeBlur}
       <button type="button" class="dots-btn" onclick="event.stopPropagation(); toggleMenuDotsFoto('${menuDotsId}')">⋮</button>
@@ -2343,7 +2517,7 @@ function actualizarMiniaturaUnicaDOM(card, fotoObj) {
   if (nuevo) wrap.replaceWith(nuevo);
 }
 
-function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
+function construirDomTarjeta(card, esEnCaja, cloudParaCargar, excludeFotoIdsSet = null) {
   const el = document.createElement("div");
   el.id = `cardDom_${card.id}`;
   el.className = "element-card";
@@ -2354,10 +2528,16 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
   const clasePueblo = card.pueblo ? "pueblo-pill" : "pueblo-pill sin-gps";
   const menuPuebloId = `menuPueblo_${card.id}`;
   const reqTxt = evaluarProgresoLocalTarjeta(card);
-  const totalCardFotos = card.fotos.length + (card.cloudFotos ? card.cloudFotos.length : 0);
+  const fotosVisibles = excludeFotoIdsSet
+    ? card.fotos.filter(f => !excludeFotoIdsSet.has(f.id))
+    : card.fotos;
+  const totalCardFotos = fotosVisibles.length + (card.cloudFotos ? card.cloudFotos.length : 0);
 
-  const btnCamLote = !esEnCaja
-    ? `<button type="button" class="btn-cam-lote-mini" onclick="event.stopPropagation(); abrirCamaraEnTarjetaLote('${card.id}')" title="Hacer foto para esta caja">📷</button>`
+  const btnsLoteHtml = !esEnCaja
+    ? `
+      <button type="button" class="btn-lote-ico" onclick="event.stopPropagation(); abrirCamaraEnTarjetaLote('${card.id}')" title="Hacer foto para esta caja">📷</button>
+      <button type="button" class="btn-lote-ico" onclick="event.stopPropagation(); abrirGaleriaEnTarjetaLote('${card.id}')" title="Añadir desde galería a esta caja">🖼️</button>
+    `
     : "";
 
   let html = `
@@ -2374,7 +2554,7 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
       </div>
 
       <div class="eh-releer flex items-center gap-1.5">
-        ${btnCamLote}
+        ${btnsLoteHtml}
         <button type="button" class="btn-ia-mini" onclick="event.stopPropagation(); leerTarjetaConIA('${card.id}')" title="Releer fotos nuevas">🔄 Releer</button>
       </div>
 
@@ -2388,21 +2568,22 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
     html += `<div class="mb-2.5">${window.FTTH_WHEEL.buildHtml(`card_${card.id}`)}</div>`;
   }
 
-  if (esEnCaja) {
-    const desaj = detectarFotosDesajustadasEnCaja(card);
-    if (desaj.length > 0) {
-      const d0 = desaj[0];
-      html += `
-        <div class="alert-danger-box">
-          <div>⚠️ Esta foto (${escapeHtml(d0.foto.vista)}) ${escapeHtml(d0.motivo)}.</div>
-          <div class="grid grid-cols-3 gap-1.5 mt-2">
-            <button type="button" class="small-btn justify-center !py-1.5 !text-[10.5px]" onclick="event.stopPropagation(); incluirFotoDesajustadaDeTodosModos('${card.id}', '${d0.foto.id}')">Incluir igual</button>
-            <button type="button" class="small-btn justify-center !py-1.5 !text-[10.5px] !bg-sky-600/35 !border-sky-400/50 !text-sky-100" onclick="event.stopPropagation(); pasarFotoDeCajaALotes('${card.id}', '${d0.foto.id}')">Pasar a Lotes</button>
-            <button type="button" class="small-btn justify-center !py-1.5 !text-[10.5px] !bg-red-600/35 !border-red-400/50 !text-red-100" onclick="event.stopPropagation(); descartarFotoDesajustada('${card.id}', '${d0.foto.id}')">Descartar</button>
-          </div>
+  // Resolución directa de desacuerdo OCR vs plano .DXF en 📷 Caja
+  if (esEnCaja && card.conflictoDxf) {
+    const cf = card.conflictoDxf;
+    const visOcr = formatearCodigoVisible(cf.ocrTipo, cf.ocrCodigo);
+    const visDxf = formatearCodigoVisible(cf.dxfTipo, cf.dxfCodigo);
+    html += `
+      <div class="dxf-resolve-box">
+        <div class="font-semibold leading-snug mb-2">
+          ⚠️ La foto <b>${escapeHtml(cf.fotoVista)}</b> leyó <b>${escapeHtml(visOcr)}</b> (${escapeHtml(cf.motivo)}), pero el plano aquí marca <b>${escapeHtml(visDxf)}</b> (${cf.dxfDist} m).
         </div>
-      `;
-    }
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" class="choice-btn selected" onclick="event.stopPropagation(); resolverConflictoDxfCambiar('${card.id}', '${escapeJsAttr(cf.dxfCodigo)}')">Cambiar a ${escapeHtml(visDxf)}</button>
+          <button type="button" class="choice-btn" onclick="event.stopPropagation(); resolverConflictoDxfMantener('${card.id}')">Mantener ${escapeHtml(visOcr)}</button>
+        </div>
+      </div>
+    `;
   }
 
   if (card.alertas && card.alertas.length > 0) {
@@ -2433,13 +2614,13 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
 
   const cloudList = Array.isArray(card.cloudFotos) ? card.cloudFotos : [];
   html += `<div class="thumbs">`;
-  if (card.fotos.length === 0 && cloudList.length === 0) {
+  if (fotosVisibles.length === 0 && cloudList.length === 0) {
     html += card.cloudCargando
       ? `<div class="col-span-2 text-center text-[11px] text-zinc-400 py-3">Cargando fotos...</div>`
       : `<div class="col-span-2 text-center text-[11px] text-zinc-500 py-2">Sin fotos todavía</div>`;
   }
 
-  card.fotos.forEach(f => {
+  fotosVisibles.forEach(f => {
     html += construirHtmlThumbLocal(card, f);
   });
 
@@ -2468,6 +2649,37 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
   return el;
 }
 
+function construirDomBloqueIncidenciaCaja(card, desajustadas) {
+  const box = document.createElement("div");
+  box.className = "incidencia-card";
+
+  const itemsHtml = desajustadas.map(d => {
+    const url = obtenerSrcFotoLocal(d.foto);
+    return `
+      <div class="incidencia-item">
+        <div class="incidencia-row">
+          <img class="incidencia-thumb" src="${url}" onclick="event.stopPropagation(); abrirZoomSimple('${escapeJsAttr(url)}', '${escapeJsAttr(d.foto.vista + " · " + d.motivo)}')" />
+          <div class="min-w-0 flex-1">
+            <div class="text-[12.5px] font-bold text-red-200 truncate">${escapeHtml(d.motivo)}</div>
+            <div class="text-[11px] text-zinc-400 mt-0.5">${escapeHtml(d.foto.vista)} · No cuadra con esta caja</div>
+          </div>
+        </div>
+        <div class="incidencia-actions">
+          <button type="button" class="choice-btn" onclick="event.stopPropagation(); incluirFotoDesajustadaDeTodosModos('${card.id}', '${d.foto.id}')">Incluir aquí</button>
+          <button type="button" class="choice-btn selected" onclick="event.stopPropagation(); pasarFotoDeCajaALotes('${card.id}', '${d.foto.id}')">Pasar a Lotes</button>
+          <button type="button" class="choice-btn !text-red-300 !border-red-500/35" onclick="event.stopPropagation(); descartarFotoDesajustada('${card.id}', '${d.foto.id}')">Descartar</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.innerHTML = `
+    <div class="incidencia-head">⚠️ Incidencia (${plural(desajustadas.length, "foto de otra caja", "fotos de otra caja")})</div>
+    ${itemsHtml}
+  `;
+  return box;
+}
+
 function actualizarBotonesCamaraCaja() {
   const hechas = obtenerVistasHechasDeCard(APP_DATA.cajaCard);
   const esNoCto = APP_DATA.cajaCard && APP_DATA.cajaCard.tipo !== "CTO";
@@ -2493,10 +2705,16 @@ function renderTarjetas() {
 
   const cloudParaCargar = [];
 
+  // 1) Pestaña CAJA (separa fotos conflictivas en bloque visual «Incidencia» debajo)
   if (contCaja) {
     contCaja.innerHTML = "";
     if (APP_DATA.cajaCard) {
-      contCaja.appendChild(construirDomTarjeta(APP_DATA.cajaCard, true, cloudParaCargar));
+      const desaj = detectarFotosDesajustadasEnCaja(APP_DATA.cajaCard);
+      const excludeSet = desaj.length > 0 ? new Set(desaj.map(d => d.foto.id)) : null;
+      contCaja.appendChild(construirDomTarjeta(APP_DATA.cajaCard, true, cloudParaCargar, excludeSet));
+      if (desaj.length > 0) {
+        contCaja.appendChild(construirDomBloqueIncidenciaCaja(APP_DATA.cajaCard, desaj));
+      }
     }
   }
   const nNuevasCaja = APP_DATA.cajaCard ? APP_DATA.cajaCard.fotos.filter(f => !f.cargando).length : 0;
@@ -2506,12 +2724,13 @@ function renderTarjetas() {
     btnSubirCaja.textContent = `☁️ Subir ${hayCloudCaja ? plural(nNuevasCaja, "foto nueva", "fotos nuevas") : plural(nNuevasCaja, "foto", "fotos")}`;
   }
 
+  // 2) Pestaña LOTES
   if (contLotes) {
     contLotes.innerHTML = "";
     if (APP_DATA.lotesCards.length === 0) {
       contLotes.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin lotes pendientes</div>`;
     } else {
-      APP_DATA.lotesCards.forEach(c => contLotes.appendChild(construirDomTarjeta(c, false, cloudParaCargar)));
+      APP_DATA.lotesCards.forEach(c => contLotes.appendChild(construirDomTarjeta(c, false, cloudParaCargar, null)));
     }
   }
   const nNuevasLotes = APP_DATA.lotesCards.reduce((acc, c) => acc + c.fotos.filter(f => !f.cargando).length, 0);
@@ -2596,7 +2815,7 @@ function toggleRuletaCodigo(cardId) {
     const elemTxt = textoConArticuloElemento(card.tipo, card.codigo);
     document.getElementById("textoAvisoCambioCompletar").innerHTML =
       `Si cambias el código, las fotos nuevas irán a otra caja y no se modificará <b>${escapeHtml(elemTxt)}</b>.`;
-    document.getElementById("avisoCambioCompletarModal").style.display = "flex";
+    abrirModalResetScroll("avisoCambioCompletarModal");
     return;
   }
 
@@ -2709,7 +2928,7 @@ function construirListaZoomTarjeta(card) {
   const lista = [];
 
   card.fotos.filter(f => !f.cargando).forEach(f => {
-    const src = APP_DATA.blobUrls.get(f.blobId) || "";
+    const src = obtenerSrcFotoLocal(f);
     if (!src) return;
     lista.push({
       key: `L:${f.id}`,
@@ -2808,7 +3027,6 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
     return;
   }
 
-  const modal = document.getElementById("fotosDriveModal");
   document.getElementById("tituloFotosDriveModal").textContent = `↪️ ${textoMoverElemento(card.tipo)}`;
   document.getElementById("subtituloFotosDriveModal").textContent = "";
   const grid = document.getElementById("gridFotosDriveModal");
@@ -2838,7 +3056,7 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
   grid.appendChild(bNueva);
 
   document.getElementById("accionesFotosDriveModal").innerHTML = "";
-  modal.style.display = "flex";
+  abrirModalResetScroll("fotosDriveModal");
 }
 
 function moverFotoLocalATarjeta(origId, fotoId, destId) {
@@ -2902,6 +3120,8 @@ async function eliminarFotoLocal(cardId, fotoId) {
   cerrarFlotantes();
   const card = buscarTarjetaPorId(cardId);
   if (!card) return;
+  const target = card.fotos.find(f => f.id === fotoId);
+  if (target) liberarPreviewTempFoto(target);
   card.fotos = card.fotos.filter(f => f.id !== fotoId);
   if (card.fotos.length === 0 && !(card.cloudFotos && card.cloudFotos.length > 0) && !card.mantenerVacia) {
     eliminarTarjetaPorId(card.id);
@@ -2920,19 +3140,18 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
     APP_DATA.listado.puebloElegidoManual = true;
     APP_DATA.listado.autoNodoAplicado = true;
     APP_DATA.listado.entradoPorGps = false;
-    APP_DATA.listado.modoCerca = false;
     APP_DATA.listado.nivel = "ROOT";
     APP_DATA.listado.nodoSeleccionado = null;
     APP_DATA.listado.expandidoCodigo = null;
     APP_DATA.listado.busqueda = "";
-    APP_DATA.listado.limiteCercanas = 60;
+    APP_DATA.listado.limiteBusqueda = 60;
     APP_DATA.listado.animDir = "back";
     const inp = document.getElementById("inputBuscarListado");
     if (inp) inp.value = "";
     localStorage.setItem("ftth_last_pueblo", pueblo);
     localStorage.setItem("ftth_last_prov", provincia);
     actualizarEtiquetaPuebloListado();
-    actualizarBotonCercaDeMiUI();
+    resetearScrollVista("vistaListado");
     cargarRegistroDrivePueblo(false);
     return;
   }
@@ -2979,7 +3198,7 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
   }
 };
 
-// ==================== PRE-COMPROBACIÓN SILENCIOSA DE DUPLICADOS (CON fileId) ====================
+// ==================== PRE-COMPROBACIÓN SILENCIOSA DE DUPLICADOS ====================
 function construirVistaRealFoto(card, foto) {
   return (card.tipo === "CTO" && foto.usarParaPotencia && (foto.vista === "Abierta" || foto.vista === "Cerrada"))
     ? `${foto.vista} con potencia`
@@ -3119,7 +3338,7 @@ function abrirConfirmacionSubida(scope = null) {
   };
 
   renderContenidoConfirmacionSubida();
-  document.getElementById("confirmarSubidaModal").style.display = "flex";
+  abrirModalResetScroll("confirmarSubidaModal");
   programarPrecheckDuplicadosDrive(50);
 }
 
@@ -3228,10 +3447,10 @@ function renderContenidoConfirmacionSubida() {
   }
 
   if (hayPreparando) {
-    avisoBloq.textContent = "⏳ Espera a que terminen de prepararse las fotos.";
+    avisoBloq.textContent = "⏳ Espera a que terminen de optimizarse las fotos.";
     avisoBloq.style.display = "block";
     btnOk.disabled = true;
-    btnOk.textContent = "Preparando...";
+    btnOk.textContent = "Optimizando...";
   } else if (faltanCodigo.length > 0 || faltanPueblo.length > 0) {
     const msgs = [];
     if (faltanCodigo.length > 0) msgs.push(`${plural(faltanCodigo.length, "caja", "cajas")} sin código`);
@@ -3525,11 +3744,11 @@ async function actualizarCacheLocalElementoDrive(pueblo, codigo, estadoElem) {
 // ==================== PERSISTENCIA SESIÓN LOCAL (DEBOUNCE BLOBS) Y COPIAS 5/5 ====================
 function serializarTarjetaUnica(c) {
   if (!c) return null;
-  const { _codigoPrevioReleer, _esDeEsteLote, cloudCargando, ...cleanCard } = c;
+  const { _codigoPrevioReleer, _esDeEsteLote, cloudCargando, conflictoDxf, ...cleanCard } = c;
   return {
     ...cleanCard,
     fotos: (c.fotos || []).filter(f => !f.cargando).map(f => {
-      const { ocrBase64Temp, ...cleanFoto } = f;
+      const { ocrBase64Temp, previewUrlTemp, ...cleanFoto } = f;
       return cleanFoto;
     })
   };
@@ -3563,6 +3782,7 @@ async function hidratarTarjetaDesdeIDB(c) {
     if (blob) {
       asegurarBlobUrl(f.blobId, blob);
       f.cargando = false;
+      delete f.previewUrlTemp;
       fotosValidas.push(f);
     }
   }
@@ -3646,7 +3866,7 @@ function abrirModalHistorial() {
       cont.appendChild(div);
     });
   }
-  document.getElementById("historialModal").style.display = "flex";
+  abrirModalResetScroll("historialModal");
 }
 
 async function restaurarSnapshotHistorial(snapId) {
@@ -3680,7 +3900,7 @@ function pedirConfirmacionRestaurarPagina() {
   APP_DATA.vaciarScopePendiente = FTTH_STATE.tabActual === "lotes" ? "lotes" : "caja";
   const tit = document.getElementById("tituloVaciarModal");
   if (tit) tit.textContent = APP_DATA.vaciarScopePendiente === "lotes" ? "¿Vaciar todos los lotes?" : "¿Vaciar caja actual?";
-  document.getElementById("confirmarRestaurarModal").style.display = "flex";
+  abrirModalResetScroll("confirmarRestaurarModal");
 }
 
 async function ejecutarRestauracionPaginaConfirmada() {
@@ -3789,7 +4009,7 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
 
   APP_DATA.cajaCard = card;
   cambiarTab("caja");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  resetearScrollVista("vistaCaja");
   await guardarSesionYRender();
 
   if (card.folderId) {
@@ -3837,7 +4057,6 @@ let _fotosDriveModalCtx = { pueblo: "", codigo: "", tipo: "CTO", fotos: [] };
 let _fotosListadoExpandidoCtx = { pueblo: "", codigo: "", tipo: "CTO", fotos: [] };
 
 window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
-  const modal = document.getElementById("fotosDriveModal");
   const titulo = document.getElementById("tituloFotosDriveModal");
   const sub = document.getElementById("subtituloFotosDriveModal");
   const grid = document.getElementById("gridFotosDriveModal");
@@ -3846,12 +4065,12 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
   const titVis = formatearTituloElemento(tipo, codigo);
   const codVis = formatearCodigoVisible(tipo, codigo);
 
-  grid.className = "thumbs mb-3";
+  grid.className = "thumbs mb-2.5";
   titulo.textContent = titVis;
   sub.textContent = "Cargando fotos...";
   grid.innerHTML = "";
   acc.innerHTML = "";
-  modal.style.display = "flex";
+  abrirModalResetScroll("fotosDriveModal");
 
   let est = typeof obtenerEstadoElementoEnDrive === "function" ? obtenerEstadoElementoEnDrive(pueblo, codigo) : null;
   if (!est && typeof asegurarRegistroDriveParaMapa === "function") {
@@ -3875,7 +4094,7 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
 
   acc.innerHTML = `
     ${est.folderUrl ? `<a href="${est.folderUrl}" target="_blank" class="small-btn">📂 Carpeta</a>` : ""}
-    <button type="button" class="small-btn !bg-emerald-600 !border-none !text-white" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir más fotos</button>
+    <button type="button" class="small-btn !bg-emerald-600 !border-none !text-white" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir más</button>
   `;
 
   try {
@@ -3956,7 +4175,7 @@ function abrirZoomFotosDriveLista(codigoVisible, idx, origen) {
   if (lista.length) abrirZoomLista(lista, Math.min(idx, lista.length - 1));
 }
 
-// ==================== SALTO DIRECTO DESDE NOTIFICACIÓN ANDROID A LISTADO ====================
+// ==================== SALTO DIRECTO DESDE NOTIFICACIÓN ANDROID -> 📍 MAPA ====================
 function consumirNotificacionPendienteNativa() {
   if (!window.AndroidFTTH || typeof window.AndroidFTTH.consumePendingNotificationTarget !== "function") return;
   try {
@@ -3979,56 +4198,41 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
     const provReal = obtenerProvinciaDePueblo(puebloReal);
     const info = normalizarCodigoStrict(data.codigo);
     const codFinal = info ? info.codigo : String(data.codigo).trim();
+    const tipoFinal = data.tipo || (info ? info.tipo : "CTO");
 
-    APP_DATA.listado.pueblo = puebloReal;
-    APP_DATA.listado.provincia = provReal;
-    APP_DATA.listado.puebloElegidoManual = true;
-    APP_DATA.listado.autoNodoAplicado = true;
-    APP_DATA.listado.entradoPorGps = false;
-    APP_DATA.listado.modoCerca = false;
-    APP_DATA.listado.filtroEstado = "TODAS";
-    APP_DATA.listado.busqueda = "";
-
-    const inp = document.getElementById("inputBuscarListado");
-    if (inp) inp.value = "";
-    cambiarFiltroEstadoListado("TODAS");
-
-    if (info && info.tipo === "EMPALME_RA") {
-      APP_DATA.listado.nivel = "RA";
-      APP_DATA.listado.nodoSeleccionado = null;
-    } else {
-      APP_DATA.listado.nivel = "NODO_DETALLE";
-      APP_DATA.listado.nodoSeleccionado = info ? info.nodo : "Nodo 01";
+    if (!Object.keys(FTTH_STATE.diccionarioGps?.porPueblo || {}).length && typeof cargarDiccionarioGpsDesdeServidor === "function") {
+      await cargarDiccionarioGpsDesdeServidor(false);
     }
-    APP_DATA.listado.expandidoCodigo = codFinal;
 
-    localStorage.setItem("ftth_last_pueblo", puebloReal);
-    localStorage.setItem("ftth_last_prov", provReal);
+    cambiarTab("mapa", true);
 
-    cambiarTab("listado", true);
-    actualizarEtiquetaPuebloListado();
-    actualizarBotonCercaDeMiUI();
-    await cargarRegistroDrivePueblo(false);
+    const centradoEnMapa = typeof window.enfocarElementoEnMapa === "function"
+      ? window.enfocarElementoEnMapa(puebloReal, codFinal, tipoFinal)
+      : false;
 
-    setTimeout(() => {
-      const targetRow = document.getElementById("rowList_" + codFinal);
-      if (targetRow) targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 180);
+    // Respaldo solo si el elemento subido no tuviera coordenadas en el .DXF
+    if (!centradoEnMapa) {
+      APP_DATA.listado.pueblo = puebloReal;
+      APP_DATA.listado.provincia = provReal;
+      APP_DATA.listado.puebloElegidoManual = true;
+      APP_DATA.listado.autoNodoAplicado = true;
+      APP_DATA.listado.entradoPorGps = false;
+      APP_DATA.listado.filtroEstado = "TODAS";
+      APP_DATA.listado.busqueda = "";
+      APP_DATA.listado.nivel = (info && info.tipo === "EMPALME_RA") ? "RA" : "NODO_DETALLE";
+      APP_DATA.listado.nodoSeleccionado = (info && info.tipo !== "EMPALME_RA") ? info.nodo : null;
+      APP_DATA.listado.expandidoCodigo = codFinal;
+      cambiarTab("listado", true);
+      actualizarEtiquetaPuebloListado();
+      await cargarRegistroDrivePueblo(false);
+    }
   } catch (_) {}
 };
 
-// ==================== PESTAÑA 4: LISTADO v4.9 (AUTO-NODO GPS ≤300 m, CERCA DE MÍ Y 2 COLS) ====================
+// ==================== VISTA LISTADO (ACCESIBLE DESDE AJUSTES · 2 LÍNEAS FINAS) ====================
 function actualizarEtiquetaPuebloListado() {
   const el = document.getElementById("txtEstadoPueblo");
   if (el) el.textContent = `📍 ${APP_DATA.listado.pueblo} (${APP_DATA.listado.provincia})`;
-}
-
-function actualizarBotonCercaDeMiUI() {
-  const btn = document.getElementById("btnCercaDeMiListado");
-  if (!btn) return;
-  const hayGps = Boolean(FTTH_STATE.gpsLive && FTTH_STATE.gpsLive.ok);
-  btn.style.display = hayGps ? "inline-flex" : "none";
-  btn.classList.toggle("active", Boolean(APP_DATA.listado.modoCerca));
 }
 
 function intentarAutoDetectarNodoEnListado() {
@@ -4046,7 +4250,6 @@ function intentarAutoDetectarNodoEnListado() {
   APP_DATA.listado.pueblo = match.pueblo;
   APP_DATA.listado.provincia = match.provincia || obtenerProvinciaDePueblo(match.pueblo);
   APP_DATA.listado.autoNodoAplicado = true;
-  APP_DATA.listado.modoCerca = false;
   APP_DATA.listado.expandidoCodigo = null;
 
   if (tipo === "EMPALME_RA") {
@@ -4064,30 +4267,6 @@ function intentarAutoDetectarNodoEnListado() {
   localStorage.setItem("ftth_last_prov", APP_DATA.listado.provincia);
   actualizarEtiquetaPuebloListado();
   return true;
-}
-
-function toggleModoCercaDeMiListado() {
-  if (!FTTH_STATE.gpsLive || !FTTH_STATE.gpsLive.ok) {
-    mostrarToast("Sin señal GPS todavía");
-    return;
-  }
-  const activar = !APP_DATA.listado.modoCerca;
-  if (activar) {
-    guardarPasoEnPilaNav();
-    const match = buscarPuebloYCercanosPorGps(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng);
-    if (match && match.pueblo && !APP_DATA.listado.puebloElegidoManual && match.pueblo !== APP_DATA.listado.pueblo) {
-      APP_DATA.listado.pueblo = match.pueblo;
-      APP_DATA.listado.provincia = match.provincia || obtenerProvinciaDePueblo(match.pueblo);
-      actualizarEtiquetaPuebloListado();
-      cargarRegistroDrivePueblo(false);
-    }
-  }
-  APP_DATA.listado.modoCerca = activar;
-  APP_DATA.listado.expandidoCodigo = null;
-  APP_DATA.listado.limiteCercanas = 60;
-  APP_DATA.listado.animDir = activar ? "in" : "back";
-  actualizarBotonCercaDeMiUI();
-  renderListadoExcel();
 }
 
 async function cargarRegistroDrivePueblo(forzarEscaneo = false) {
@@ -4162,11 +4341,6 @@ function construirFilasListadoPueblo(pueblo) {
     const hechas = est ? (est.hechas || 0) : 0;
     const faltan = est ? (est.faltan || []) : (tipo === "CTO" ? ["Abierta", "Cerrada", "Potencia", "Panorámica"] : ["Abierta", "Cerrada o Panorámica"]);
 
-    let dist = null;
-    if (pt && typeof pt.lat === "number" && FTTH_STATE.gpsLive.ok) {
-      dist = Math.round(distanciaMetros(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng, pt.lat, pt.lng));
-    }
-
     filas.push({
       pueblo,
       codigo,
@@ -4183,7 +4357,6 @@ function construirFilasListadoPueblo(pueblo) {
       faltan,
       lat: pt ? pt.lat : null,
       lng: pt ? pt.lng : null,
-      dist,
       folderId: est ? est.folderId : "",
       folderUrl: est ? est.folderUrl : "",
       numArchivos: est && est.archivos ? est.archivos.length : 0
@@ -4394,59 +4567,53 @@ function pasaFiltroEstado(fila) {
 function cambiarFiltroEstadoListado(estado) {
   APP_DATA.listado.filtroEstado = estado || "TODAS";
   APP_DATA.listado.expandidoCodigo = null;
-  APP_DATA.listado.limiteCercanas = 60;
+  APP_DATA.listado.limiteBusqueda = 60;
 
   document.getElementById("btnEstadoTodas")?.classList.toggle("active", estado === "TODAS");
   document.getElementById("btnEstadoPendientes")?.classList.toggle("active", estado === "PENDIENTES");
   document.getElementById("btnEstadoCompletadas")?.classList.toggle("active", estado === "COMPLETADAS");
 
+  resetearScrollVista("vistaListado");
   renderListadoExcel();
 }
 
 function cambiarBusquedaListado(val) {
   APP_DATA.listado.busqueda = String(val || "").trim();
   APP_DATA.listado.expandidoCodigo = null;
-  APP_DATA.listado.limiteCercanas = 60;
-  renderListadoExcel();
-}
-
-function cambiarFiltroCercanas(tipoKey) {
-  APP_DATA.listado.filtroCercanas = tipoKey;
-  APP_DATA.listado.expandidoCodigo = null;
-  APP_DATA.listado.limiteCercanas = 60;
+  APP_DATA.listado.limiteBusqueda = 60;
+  resetearScrollVista("vistaListado");
   renderListadoExcel();
 }
 
 function verMasEnListado() {
-  APP_DATA.listado.limiteCercanas += 60;
+  APP_DATA.listado.limiteBusqueda += 60;
   renderListadoExcel();
 }
 
 function navegarNivelListado(nivel, nodoNombre = null) {
   guardarPasoEnPilaNav();
-  APP_DATA.listado.modoCerca = false;
   APP_DATA.listado.entradoPorGps = false;
   APP_DATA.listado.nivel = nivel;
   APP_DATA.listado.nodoSeleccionado = nodoNombre;
   APP_DATA.listado.expandidoCodigo = null;
   APP_DATA.listado.animDir = "in";
-  actualizarBotonCercaDeMiUI();
+  resetearScrollVista("vistaListado");
   renderListadoExcel();
 }
 
-function crearEncabezadoColumnasListado(modoCol3) {
+function crearEncabezadoColumnasListado(conColNodo) {
   const cols = document.createElement("div");
-  if (!modoCol3) {
+  if (!conColNodo) {
     cols.className = "list-cols-head cols-2";
     cols.innerHTML = `<span>Elemento</span><span class="text-right">Vistas</span>`;
   } else {
     cols.className = "list-cols-head cols-3";
-    cols.innerHTML = `<span>Elemento</span><span>Vistas</span><span class="text-right">${modoCol3 === "DIST" ? "Dist." : "Nodo"}</span>`;
+    cols.innerHTML = `<span>Elemento</span><span>Vistas</span><span class="text-right">Nodo</span>`;
   }
   return cols;
 }
 
-function crearElementoFilaListado(f, modoCol3) {
+function crearElementoFilaListado(f, conColNodo) {
   const wrap = document.createElement("div");
   wrap.className = "excel-row-wrap";
   wrap.id = `rowList_${f.codigo}`;
@@ -4464,14 +4631,10 @@ function crearElementoFilaListado(f, modoCol3) {
       <span class="ev-txt ${f.vistas["Panorámica"] ? "ok" : "miss"}">Pn</span>
     `;
 
-  const rowCls = modoCol3 ? "excel-row cols-3" : "excel-row cols-2";
-  let col3Html = "";
-  if (modoCol3) {
-    const col3Txt = modoCol3 === "DIST"
-      ? (f.dist === null ? "Sin GPS" : formatearDistanciaHumana(f.dist))
-      : (f.nodo === "Empalmes RA" ? "R.A." : `N-${String(f.numNodo).padStart(2, "0")}`);
-    col3Html = `<div class="text-right text-[11.5px] font-mono text-zinc-400">${escapeHtml(col3Txt)}</div>`;
-  }
+  const rowCls = conColNodo ? "excel-row cols-3" : "excel-row cols-2";
+  const col3Html = conColNodo
+    ? `<div class="text-right text-[11px] font-mono text-zinc-400">${escapeHtml(f.nodo === "Empalmes RA" ? "R.A." : `N-${String(f.numNodo).padStart(2, "0")}`)}</div>`
+    : "";
 
   const expandida = APP_DATA.listado.expandidoCodigo === f.codigo;
 
@@ -4482,7 +4645,7 @@ function crearElementoFilaListado(f, modoCol3) {
       </div>
       <div class="excel-v-pills">
         ${vLetras}
-        <span class="text-[10.5px] text-zinc-500 font-mono ml-1.5">${f.hechas}/${f.total}</span>
+        <span class="text-[10px] text-zinc-500 font-mono ml-1">${f.hechas}/${f.total}</span>
       </div>
       ${col3Html}
     </div>
@@ -4502,8 +4665,8 @@ function crearElementoFilaListado(f, modoCol3) {
     const txtBtnFoto = f.numArchivos > 0 ? "📸 Añadir más" : "📸 Añadir fotos";
 
     exp.innerHTML = `
-      <div class="text-[12px] mb-2.5">${faltanTxt}</div>
-      <div id="expFotos_${escapeHtml(f.codigo)}" class="thumbs mb-3"></div>
+      <div class="text-[11.5px] mb-2">${faltanTxt}</div>
+      <div id="expFotos_${escapeHtml(f.codigo)}" class="thumbs mb-2.5"></div>
       <div class="flex flex-wrap gap-2">
         ${mapsLink}
         ${driveLink}
@@ -4536,9 +4699,8 @@ function crearTarjetaGrupoListado(claseGrupo, icono, titulo, filas, esUnicoNodo 
   `;
   card.appendChild(head);
 
-  // 2 columnas limpias dentro del nodo (sin columna redundante Nodo)
-  card.appendChild(crearEncabezadoColumnasListado(null));
-  filas.forEach(f => card.appendChild(crearElementoFilaListado(f, null)));
+  card.appendChild(crearEncabezadoColumnasListado(false));
+  filas.forEach(f => card.appendChild(crearElementoFilaListado(f, false)));
   return card;
 }
 
@@ -4554,27 +4716,15 @@ function aplicarAnimacionListado(cont) {
 
 function renderListadoExcel() {
   const cont = document.getElementById("contenedorListadoExcel");
-  const resumenEl = document.getElementById("resumenGlobalListado");
-  const filtrosBar = document.getElementById("filtrosCercanasBar");
   const tableWrap = cont ? cont.closest(".excel-table-wrap") : null;
   if (!cont) return;
 
-  actualizarBotonCercaDeMiUI();
   if (tableWrap) tableWrap.classList.remove("sectioned-mode");
 
   const todas = construirFilasListadoPueblo(APP_DATA.listado.pueblo);
-  const totalGlobal = todas.length;
-  const verdesGlobal = todas.filter(f => f.completo).length;
-  const pendGlobal = totalGlobal - verdesGlobal;
-
-  if (resumenEl) {
-    resumenEl.innerHTML = `Total: <b class="text-white">${totalGlobal}</b> · <span class="text-emerald-400 font-bold">🟢 ${verdesGlobal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendGlobal}</span>`;
-  }
 
   // 1) MODO BUSCADOR
   if (APP_DATA.listado.busqueda) {
-    if (filtrosBar) filtrosBar.style.display = "none";
-
     const intent = parsearIntencionBusqueda(APP_DATA.listado.busqueda);
     const puntuadas = [];
     todas.forEach(f => {
@@ -4593,15 +4743,14 @@ function renderListadoExcel() {
       return;
     }
 
-    const modoCol3 = APP_DATA.listado.modoCerca ? "DIST" : "NODO";
-    cont.appendChild(crearEncabezadoColumnasListado(modoCol3));
+    cont.appendChild(crearEncabezadoColumnasListado(true));
 
-    const vis = puntuadas.slice(0, APP_DATA.listado.limiteCercanas);
-    vis.forEach(x => cont.appendChild(crearElementoFilaListado(x.fila, modoCol3)));
+    const vis = puntuadas.slice(0, APP_DATA.listado.limiteBusqueda);
+    vis.forEach(x => cont.appendChild(crearElementoFilaListado(x.fila, true)));
     if (puntuadas.length > vis.length) {
       const btnMas = document.createElement("button");
       btnMas.type = "button";
-      btnMas.className = "w-full py-3 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
+      btnMas.className = "w-full py-2.5 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
       btnMas.textContent = `Ver más (${vis.length}/${puntuadas.length})`;
       btnMas.onclick = verMasEnListado;
       cont.appendChild(btnMas);
@@ -4609,71 +4758,7 @@ function renderListadoExcel() {
     return;
   }
 
-  // 2) MODO CERCA DE MÍ (píldora discreta 📍 Cerca de mí)
-  if (APP_DATA.listado.modoCerca) {
-    if (filtrosBar) {
-      filtrosBar.style.display = "flex";
-      filtrosBar.innerHTML = "";
-      FILTROS_CERCANAS.forEach(fc => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "node-pill-btn" + (APP_DATA.listado.filtroCercanas === fc.key ? " active" : "");
-        b.textContent = fc.label;
-        b.onclick = () => cambiarFiltroCercanas(fc.key);
-        filtrosBar.appendChild(b);
-      });
-    }
-
-    let filas = todas.filter(f => pasaFiltroEstado(f));
-    if (APP_DATA.listado.filtroCercanas !== "TODAS") {
-      filas = filas.filter(f => f.tipo === APP_DATA.listado.filtroCercanas);
-    }
-    filas.sort((a, b) => {
-      const da = a.dist !== null ? a.dist : 99999999;
-      const db = b.dist !== null ? b.dist : 99999999;
-      return da - db || a.codigo.localeCompare(b.codigo);
-    });
-
-    cont.innerHTML = "";
-
-    // 1º Barra Atrás + Título
-    const bar = document.createElement("div");
-    bar.className = "list-subbar";
-    bar.innerHTML = `
-      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-      <span class="text-[13px] font-extrabold text-sky-300">📍 Cerca de mí (${filas.length})</span>
-      <span></span>
-    `;
-    cont.appendChild(bar);
-
-    if (!filas.length) {
-      const empty = document.createElement("div");
-      empty.className = "text-center text-zinc-500 text-[12px] py-8";
-      empty.textContent = "Sin elementos con este filtro.";
-      cont.appendChild(empty);
-      aplicarAnimacionListado(cont);
-      return;
-    }
-
-    // 2º Encabezados debajo del título
-    cont.appendChild(crearEncabezadoColumnasListado("DIST"));
-
-    const vis = filas.slice(0, APP_DATA.listado.limiteCercanas);
-    vis.forEach(f => cont.appendChild(crearElementoFilaListado(f, "DIST")));
-    if (filas.length > vis.length) {
-      const btnMas = document.createElement("button");
-      btnMas.type = "button";
-      btnMas.className = "w-full py-3 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
-      btnMas.textContent = `Ver más (${vis.length}/${filas.length})`;
-      btnMas.onclick = verMasEnListado;
-      cont.appendChild(btnMas);
-    }
-    aplicarAnimacionListado(cont);
-    return;
-  }
-
-  // 3) MODO POR NODO (defecto)
-  if (filtrosBar) filtrosBar.style.display = "none";
+  // 2) MODO POR NODO
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
   const elementosRedDist = todas.filter(f => f.tipo !== "EMPALME_RA");
 
@@ -4727,12 +4812,11 @@ function renderListadoExcel() {
     const filas = empalmesRA.filter(f => pasaFiltroEstado(f)).sort((a, b) => (a.numCaja - b.numCaja) || a.codigo.localeCompare(b.codigo));
     cont.innerHTML = "";
 
-    // 1º Barra Atrás + Título
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-      <span class="text-[13px] font-extrabold text-sky-300">🔗 Empalmes R.A. (${filas.length})</span>
+      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
+      <span class="text-[12.5px] font-extrabold text-sky-300">🔗 Empalmes R.A. (${filas.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
@@ -4746,9 +4830,8 @@ function renderListadoExcel() {
       return;
     }
 
-    // 2º Encabezados debajo del título (2 cols)
-    cont.appendChild(crearEncabezadoColumnasListado(null));
-    filas.forEach(f => cont.appendChild(crearElementoFilaListado(f, null)));
+    cont.appendChild(crearEncabezadoColumnasListado(false));
+    filas.forEach(f => cont.appendChild(crearElementoFilaListado(f, false)));
     aplicarAnimacionListado(cont);
     return;
   }
@@ -4758,8 +4841,8 @@ function renderListadoExcel() {
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-      <span class="text-[13px] font-extrabold text-sky-300">🏢 Nodos (${listaNodos.length})</span>
+      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
+      <span class="text-[12.5px] font-extrabold text-sky-300">🏢 Nodos (${listaNodos.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
@@ -4826,9 +4909,9 @@ function renderListadoExcel() {
   const bar = document.createElement("div");
   bar.className = "list-subbar-standalone";
   bar.innerHTML = `
-    <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">${txtBack}</button>
-    <span class="text-[13.5px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
-    <span class="text-[11.5px] font-mono"><span class="text-emerald-400 font-bold">🟢 ${okNodoTotal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendNodoTotal}</span></span>
+    <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">${txtBack}</button>
+    <span class="text-[13px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
+    <span class="text-[11px] font-mono"><span class="text-emerald-400 font-bold">🟢 ${okNodoTotal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendNodoTotal}</span></span>
   `;
   cont.appendChild(bar);
 
@@ -4937,7 +5020,7 @@ function abrirModalMoverFotoDrive(fileId, vistaActual, puebloOrigen, codigoOrige
   document.getElementById("botonesMoverColision").style.display = "none";
 
   renderizarControlesModalMover();
-  document.getElementById("moverFotoModal").style.display = "flex";
+  abrirModalResetScroll("moverFotoModal");
 }
 
 function renderizarControlesModalMover() {
