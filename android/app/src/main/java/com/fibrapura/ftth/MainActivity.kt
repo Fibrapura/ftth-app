@@ -105,8 +105,6 @@ class MainActivity : AppCompatActivity() {
         val mediaId: Long,
         val fileNameNorm: String,
         val dateMs: Long,
-        val label: String,
-        val inTarget: Boolean,
         val inCaja: Boolean
     )
 
@@ -193,8 +191,6 @@ class MainActivity : AppCompatActivity() {
                             mediaId = it.optLong("mediaId", 0L),
                             fileNameNorm = normalizarNombreArchivo(it.optString("fileName", "")),
                             dateMs = it.optLong("dateMs", 0L),
-                            label = it.optString("label", "").trim(),
-                            inTarget = it.optBoolean("inTarget", false),
                             inCaja = it.optBoolean("inCaja", false)
                         )
                     )
@@ -388,7 +384,6 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 webViewReady = true
                 activarListenerYSincronizarSubidas()
-                // Respaldo en arranque en frío si la web no ha consumido aún el destino de notificación
                 if (pendingNotificationTarget.get() != null) {
                     webView.postDelayed({
                         val pendiente = pendingNotificationTarget.getAndSet(null)
@@ -675,7 +670,7 @@ class MainActivity : AppCompatActivity() {
         val loadedBadge: TextView
     )
 
-    // ==================== GALERÍA NATIVA CON MARCAS "✓ En Caja" Y ANTI-DUPLICADOS ====================
+    // ==================== GALERÍA NATIVA UNIFICADA ("✓ En Caja" VERDE · "✓ En Lotes" AZUL) ====================
     private fun abrirGaleriaNativaGps(isMultiple: Boolean, vistaDirecta: String?) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var resuelto = false
@@ -964,7 +959,7 @@ class MainActivity : AppCompatActivity() {
                         gravity = Gravity.CENTER
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(6), dp(3), dp(6), dp(3))
+                        setPadding(dp(7), dp(3), dp(7), dp(3))
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1004,22 +999,13 @@ class MainActivity : AppCompatActivity() {
                             cornerRadius = dp(10).toFloat()
                             setStroke(dp(1), Color.parseColor("#6ee7b7"))
                         }
-                    } else if (loadedRef.inTarget) {
-                        h.loadedBadge.text = "✓ En esta caja"
-                        h.loadedBadge.setTextColor(Color.parseColor("#d1fae5"))
-                        h.loadedBadge.background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#dd047857"))
-                            cornerRadius = dp(10).toFloat()
-                            setStroke(dp(1), Color.parseColor("#6ee7b7"))
-                        }
                     } else {
-                        val cleanLbl = loadedRef.label.removePrefix("✓").trim()
-                        h.loadedBadge.text = if (cleanLbl.isNotBlank()) "✓ $cleanLbl" else "✓ Cargada"
+                        h.loadedBadge.text = "✓ En Lotes"
                         h.loadedBadge.setTextColor(Color.parseColor("#e0f2fe"))
                         h.loadedBadge.background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#dd18181f"))
+                            setColor(Color.parseColor("#dd0369a1"))
                             cornerRadius = dp(10).toFloat()
-                            setStroke(dp(1), Color.parseColor("#38bdf8"))
+                            setStroke(dp(1), Color.parseColor("#7dd3fc"))
                         }
                     }
                 } else {
@@ -1172,12 +1158,10 @@ class MainActivity : AppCompatActivity() {
 
             val yaCargada = buscarFotoYaCargada(item, snapshotLoadedRefs)
             if (yaCargada != null) {
-                val cleanLbl = yaCargada.label.removePrefix("✓").trim()
-                val msg = when {
-                    yaCargada.inCaja -> "Ya está añadida en la pestaña Caja"
-                    yaCargada.inTarget -> "Ya está añadida en esta caja"
-                    cleanLbl.isNotBlank() -> "Ya está cargada en $cleanLbl"
-                    else -> "Esta foto ya está cargada"
+                val msg = if (yaCargada.inCaja) {
+                    "Ya está añadida en la pestaña Caja"
+                } else {
+                    "Ya está añadida en la pestaña Lotes"
                 }
                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 return@setOnItemClickListener
