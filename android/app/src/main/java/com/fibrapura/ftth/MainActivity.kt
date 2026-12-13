@@ -60,6 +60,7 @@ import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
@@ -76,8 +77,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var loadedPhotosRefs: List<LoadedPhotoRef> = emptyList()
 
-    @Volatile
-    private var pendingNotificationTargetJson: String? = null
+    private val pendingNotificationTarget = AtomicReference<String?>(null)
 
     private val ocrExecutor = Executors.newSingleThreadExecutor()
     private val textRecognizer by lazy {
@@ -106,7 +106,8 @@ class MainActivity : AppCompatActivity() {
         val fileNameNorm: String,
         val dateMs: Long,
         val label: String,
-        val inTarget: Boolean
+        val inTarget: Boolean,
+        val inCaja: Boolean
     )
 
     private val permLauncher = registerForActivityResult(
@@ -193,7 +194,8 @@ class MainActivity : AppCompatActivity() {
                             fileNameNorm = normalizarNombreArchivo(it.optString("fileName", "")),
                             dateMs = it.optLong("dateMs", 0L),
                             label = it.optString("label", "").trim(),
-                            inTarget = it.optBoolean("inTarget", false)
+                            inTarget = it.optBoolean("inTarget", false),
+                            inCaja = it.optBoolean("inCaja", false)
                         )
                     )
                 }
@@ -229,9 +231,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun consumePendingNotificationTarget(): String {
-            val tmp = pendingNotificationTargetJson ?: ""
-            pendingNotificationTargetJson = null
-            return tmp
+            return pendingNotificationTarget.getAndSet(null) ?: ""
         }
     }
 
@@ -263,6 +263,16 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
+    private fun despacharNotificacionAWeb(jsonStr: String) {
+        val safe = JSONObject.quote(jsonStr)
+        runOnUiThread {
+            webView.evaluateJavascript(
+                "window.abrirElementoDesdeNotificacion && window.abrirElementoDesdeNotificacion($safe);",
+                null
+            )
+        }
+    }
+
     private fun procesarIntentNotificacion(intent: Intent?) {
         if (intent == null) return
         val pueblo = intent.getStringExtra(UploadForegroundService.EXTRA_NOTIF_PUEBLO)?.trim()
@@ -282,15 +292,10 @@ class MainActivity : AppCompatActivity() {
         }.toString()
 
         if (webViewReady) {
-            val safe = JSONObject.quote(jsonStr)
-            runOnUiThread {
-                webView.evaluateJavascript(
-                    "window.abrirElementoDesdeNotificacion && window.abrirElementoDesdeNotificacion($safe);",
-                    null
-                )
-            }
+            pendingNotificationTarget.set(null)
+            despacharNotificacionAWeb(jsonStr)
         } else {
-            pendingNotificationTargetJson = jsonStr
+            pendingNotificationTarget.set(jsonStr)
         }
     }
 
@@ -383,14 +388,14 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 webViewReady = true
                 activarListenerYSincronizarSubidas()
-                val notif = pendingNotificationTargetJson
-                if (!notif.isNullOrEmpty()) {
-                    pendingNotificationTargetJson = null
-                    val safe = JSONObject.quote(notif)
-                    webView.evaluateJavascript(
-                        "window.abrirElementoDesdeNotificacion && window.abrirElementoDesdeNotificacion($safe);",
-                        null
-                    )
+                // Respaldo en arranque en frío si la web no ha consumido aún el destino de notificación
+                if (pendingNotificationTarget.get() != null) {
+                    webView.postDelayed({
+                        val pendiente = pendingNotificationTarget.getAndSet(null)
+                        if (!pendiente.isNullOrEmpty()) {
+                            despacharNotificacionAWeb(pendiente)
+                        }
+                    }, 400L)
                 }
             }
         }
@@ -670,7 +675,7 @@ class MainActivity : AppCompatActivity() {
         val loadedBadge: TextView
     )
 
-    // ==================== GALERÍA NATIVA CON MARCAS DE FOTOS YA CARGADAS ====================
+    // ==================== GALERÍA NATIVA CON MARCAS "✓ En Caja" Y ANTI-DUPLICADOS ====================
     private fun abrirGaleriaNativaGps(isMultiple: Boolean, vistaDirecta: String?) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var resuelto = false
@@ -991,7 +996,15 @@ class MainActivity : AppCompatActivity() {
                     h.loadedDim.visibility = View.VISIBLE
                     h.loadedBadge.visibility = View.VISIBLE
 
-                    if (loadedRef.inTarget) {
+                    if (loadedRef.inCaja) {
+                        h.loadedBadge.text = "✓ En Caja"
+                        h.loadedBadge.setTextColor(Color.parseColor("#d1fae5"))
+                        h.loadedBadge.background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#dd047857"))
+                            cornerRadius = dp(10).toFloat()
+                            setStroke(dp(1), Color.parseColor("#6ee7b7"))
+                        }
+                    } else if (loadedRef.inTarget) {
                         h.loadedBadge.text = "✓ En esta caja"
                         h.loadedBadge.setTextColor(Color.parseColor("#d1fae5"))
                         h.loadedBadge.background = GradientDrawable().apply {
@@ -1000,8 +1013,8 @@ class MainActivity : AppCompatActivity() {
                             setStroke(dp(1), Color.parseColor("#6ee7b7"))
                         }
                     } else {
-                        val tagTxt = if (loadedRef.label.isNotBlank()) "✓ ${loadedRef.label}" else "✓ Cargada"
-                        h.loadedBadge.text = tagTxt
+                        val cleanLbl = loadedRef.label.removePrefix("✓").trim()
+                        h.loadedBadge.text = if (cleanLbl.isNotBlank()) "✓ $cleanLbl" else "✓ Cargada"
                         h.loadedBadge.setTextColor(Color.parseColor("#e0f2fe"))
                         h.loadedBadge.background = GradientDrawable().apply {
                             setColor(Color.parseColor("#dd18181f"))
@@ -1157,15 +1170,14 @@ class MainActivity : AppCompatActivity() {
             if (resuelto || position !in fotosVisibles.indices) return@setOnItemClickListener
             val item = fotosVisibles[position]
 
-            // Bloquear duplicados avisando sin eliminar nada de la caja
             val yaCargada = buscarFotoYaCargada(item, snapshotLoadedRefs)
             if (yaCargada != null) {
-                val msg = if (yaCargada.inTarget) {
-                    "Ya está añadida en esta caja"
-                } else if (yaCargada.label.isNotBlank()) {
-                    "Ya está cargada en ${yaCargada.label}"
-                } else {
-                    "Esta foto ya está cargada"
+                val cleanLbl = yaCargada.label.removePrefix("✓").trim()
+                val msg = when {
+                    yaCargada.inCaja -> "Ya está añadida en la pestaña Caja"
+                    yaCargada.inTarget -> "Ya está añadida en esta caja"
+                    cleanLbl.isNotBlank() -> "Ya está cargada en $cleanLbl"
+                    else -> "Esta foto ya está cargada"
                 }
                 Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                 return@setOnItemClickListener
