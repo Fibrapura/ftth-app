@@ -1,7 +1,8 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.0 — CORE.JS
+// FTTH STUDIO PRO v5.0 — CORE.JS (COMPLETO)
 // Red (/exec), GPS con pausa en segundo plano + reactivación rápida,
-// LRU real miniaturas Drive, Zoom carrusel pegado al dedo + zoom focal real
+// LRU real miniaturas Drive, Zoom carrusel pegado al dedo + zoom focal real,
+// Botón Atrás cerrando primero menús ⋮ y desplegables
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -1397,7 +1398,6 @@ function iniciarEventosZoomUniversal() {
     }
   });
 
-  // Zoom focal con rueda del ratón en PC (clavado al cursor)
   vp.addEventListener("wheel", e => {
     e.preventDefault();
     if (z.menuOpen) cerrarMenuZoom();
@@ -1406,7 +1406,6 @@ function iniciarEventosZoomUniversal() {
     aplicarZoomFocalEnPunto(z.scale * factor, e.clientX, e.clientY, false);
   }, { passive: false });
 
-  // Doble clic en PC (zoom focal al punto del ratón)
   img.addEventListener("dblclick", e => {
     e.stopPropagation();
     if (z.menuOpen) { cerrarMenuZoom(); return; }
@@ -1414,7 +1413,6 @@ function iniciarEventosZoomUniversal() {
     else aplicarZoomFocalEnPunto(2.6, e.clientX, e.clientY, true);
   });
 
-  // Arrastre con ratón en PC cuando hay zoom
   img.addEventListener("mousedown", e => {
     if (z.scale <= 1) return;
     e.preventDefault();
@@ -1450,7 +1448,6 @@ function iniciarEventosZoomUniversal() {
     z.movedDuringDrag = false;
   });
 
-  // Gestos táctiles móvil: pellizco focal real + paso limpio a 1 dedo + carrusel pegado al dedo
   vp.addEventListener("touchstart", e => {
     if (e.target && e.target.closest && e.target.closest("#zoomDotsBtn, #zoomDotsMenu")) return;
     if (z.menuOpen) {
@@ -1569,7 +1566,6 @@ function iniciarEventosZoomUniversal() {
   }, { passive: false });
 
   vp.addEventListener("touchend", e => {
-    // Transición sin saltos al levantar uno de los dos dedos durante el pellizco
     if (z.pinching && e.touches.length === 1) {
       z.pinching = false;
       z.justDragged = true;
@@ -1812,7 +1808,6 @@ window.handleAndroidBack = function (desdePopstate) {
     return "HANDLED";
   }
 
-  // NUEVO: cerrar menús flotantes abiertos (⋮ de miniaturas o desplegable de pueblos) antes de retroceder
   const dotsAbiertos = Array.from(document.querySelectorAll(".dots-menu")).filter(m => m.style.display === "block");
   if (dotsAbiertos.length > 0) {
     dotsAbiertos.forEach(m => { m.style.display = "none"; });
