@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v4.8 — APP.JS (PARTE 1 DE 2)
-// 4 Pestañas (Caja · Lotes · Mapa · Listado), duplicados con Ver actual + Omitir,
-// Prep. selectivo, protección ruleta vs OCR, Drag&Drop + Ctrl+V PC y iOS offline
+// FTTH STUDIO PRO v4.9 — APP.JS (PARTE 1 DE 2)
+// Navegación nativa + Swipe horizontal sin conflictos, animaciones 200 ms,
+// Listado con auto-detección de Nodo por GPS (≤300 m), 📍 Cerca de mí y 2 cols
 // ============================================================================
 
 const APP_DATA = {
@@ -34,18 +34,24 @@ const APP_DATA = {
   listado: {
     pueblo: localStorage.getItem("ftth_last_pueblo") || "Águilas",
     provincia: localStorage.getItem("ftth_last_prov") || "Murcia",
-    orden: "NODO",
+    modoCerca: false,
     filtroEstado: "TODAS",
     busqueda: "",
-    nivel: "ROOT",
+    nivel: "ROOT", // ROOT | RA | NODOS | NODO_DETALLE
     nodoSeleccionado: null,
     filtroCercanas: "TODAS",
     expandidoCodigo: null,
-    limiteCercanas: 60
+    limiteCercanas: 60,
+    puebloElegidoManual: false,
+    autoNodoAplicado: false,
+    entradoPorGps: false,
+    animDir: ""
   },
   moverModalCtx: null,
   mlKitCallbacks: new Map()
 };
+
+const ORDEN_TABS = ["caja", "lotes", "mapa", "listado"];
 
 const VISTAS_CTO = [
   { val: "Abierta", short: "Abi" },
@@ -102,11 +108,20 @@ function eliminarTarjetaPorId(cardId) {
   }
 }
 
+function hayAlgunModalAbierto() {
+  const overlays = document.querySelectorAll(".modal-overlay");
+  for (let i = 0; i < overlays.length; i++) {
+    if (overlays[i].style.display === "flex") return true;
+  }
+  return false;
+}
+
 // ==================== ARRANQUE INICIAL ====================
 document.addEventListener("DOMContentLoaded", async () => {
   configurarDelegacionCamaraConHold();
   configurarDragDropYPortapapelesPC();
   configurarAtajosTecladoModales();
+  configurarSwipeEntrePestanas();
   iniciarGpsVivo();
 
   await restaurarSesionLocal();
@@ -131,7 +146,6 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     sincronizarEstadoColaNativa();
     if (FTTH_STATE.pin) consumirNotificacionPendienteNativa();
-    // Reanudación automática en iOS/Web al volver de pantalla bloqueada
     if (!tieneSubidaNativaV4() && navigator.onLine && FTTH_STATE.pin && APP_DATA.colaOffline.length > 0 && !APP_DATA.subiendo) {
       setTimeout(() => reintentarSubidaPendienteOffline(), 900);
     }
@@ -178,7 +192,10 @@ window.onAppDesbloqueada = async function () {
     return;
   }
   consumirNotificacionPendienteNativa();
-  if (FTTH_STATE.tabActual === "listado") cargarRegistroDrivePueblo(false);
+  if (FTTH_STATE.tabActual === "listado") {
+    intentarAutoDetectarNodoEnListado();
+    cargarRegistroDrivePueblo(false);
+  }
   if (FTTH_STATE.tabActual === "mapa" && typeof iniciarOMostrarMapa === "function") iniciarOMostrarMapa();
 };
 
@@ -186,15 +203,21 @@ window.onGpsActualizado = function (gps) {
   if (typeof actualizarMarcadorUsuarioMapa === "function") {
     actualizarMarcadorUsuarioMapa(gps);
   }
-  if (
-    FTTH_STATE.tabActual === "listado" &&
-    APP_DATA.listado.orden === "CERCA" &&
-    !APP_DATA.listado.expandidoCodigo
-  ) {
-    const now = Date.now();
-    if (now - APP_DATA.ultimoRefreshGpsListado >= 10000) {
-      APP_DATA.ultimoRefreshGpsListado = now;
-      renderListadoExcel();
+  actualizarBotonCercaDeMiUI();
+
+  if (FTTH_STATE.tabActual === "listado") {
+    if (!APP_DATA.listado.autoNodoAplicado && !APP_DATA.listado.puebloElegidoManual && !APP_DATA.listado.modoCerca && APP_DATA.listado.nivel === "ROOT") {
+      if (intentarAutoDetectarNodoEnListado()) {
+        cargarRegistroDrivePueblo(false);
+        return;
+      }
+    }
+    if (APP_DATA.listado.modoCerca && !APP_DATA.listado.expandidoCodigo) {
+      const now = Date.now();
+      if (now - APP_DATA.ultimoRefreshGpsListado >= 10000) {
+        APP_DATA.ultimoRefreshGpsListado = now;
+        renderListadoExcel();
+      }
     }
   }
 };
@@ -232,6 +255,64 @@ window.onCerrarRuletasCabecera = function () {
     programarPrecheckDuplicadosDrive(400);
   }
 };
+
+// ==================== SWIPE HORIZONTAL ENTRE PESTAÑAS (SIN CONFLICTOS) ====================
+function configurarSwipeEntrePestanas() {
+  if (document.body._ftthSwipeBound) return;
+  document.body._ftthSwipeBound = true;
+
+  let startX = 0;
+  let startY = 0;
+  let startTs = 0;
+  let tracking = false;
+
+  document.addEventListener("touchstart", e => {
+    tracking = false;
+    if (e.touches.length !== 1) return;
+    if (FTTH_STATE.tabActual === "mapa") return;
+    if (hayAlgunModalAbierto() || APP_DATA.ruletaAbiertaCardId) return;
+
+    const target = e.target;
+    if (target && typeof target.closest === "function") {
+      if (target.closest(
+        "#vistaMapa, #mapaCercanos, .wheel-drawer, #zoomModal, .modal-overlay, " +
+        ".cercanas-filter-bar, .custom-dd-menu, .dots-menu, .app-nav, " +
+        "input, textarea, select"
+      )) {
+        return;
+      }
+    }
+
+    startX = e.touches[0].clientX;
+    startY = e.touches[0].clientY;
+    startTs = Date.now();
+    tracking = true;
+  }, { passive: true });
+
+  document.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+
+  document.addEventListener("touchend", e => {
+    if (!tracking || e.changedTouches.length !== 1) return;
+    tracking = false;
+
+    const dt = Date.now() - startTs;
+    if (dt > 650) return;
+
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+
+    // Exige desplazamiento claramente horizontal (evita disparar al hacer scroll vertical)
+    if (Math.abs(dx) < 62 || Math.abs(dx) < Math.abs(dy) * 1.65) return;
+
+    const curIdx = ORDEN_TABS.indexOf(FTTH_STATE.tabActual);
+    if (curIdx === -1) return;
+
+    const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+    if (nextIdx >= 0 && nextIdx < ORDEN_TABS.length) {
+      cambiarTab(ORDEN_TABS[nextIdx]);
+    }
+  }, { passive: true });
+}
 
 // ==================== PC: DRAG & DROP, CTRL+V Y ATAJO ENTER SEGURO ====================
 function configurarDragDropYPortapapelesPC() {
@@ -326,7 +407,7 @@ function configurarAtajosTecladoModales() {
 function capturarEstadoNavActual() {
   return {
     tab: FTTH_STATE.tabActual,
-    orden: APP_DATA.listado.orden,
+    modoCerca: Boolean(APP_DATA.listado.modoCerca),
     nivel: APP_DATA.listado.nivel,
     nodoSeleccionado: APP_DATA.listado.nodoSeleccionado
   };
@@ -336,7 +417,7 @@ function sonEstadosNavIguales(a, b) {
   if (!a || !b) return false;
   return (
     a.tab === b.tab &&
-    a.orden === b.orden &&
+    Boolean(a.modoCerca) === Boolean(b.modoCerca) &&
     a.nivel === b.nivel &&
     a.nodoSeleccionado === b.nodoSeleccionado
   );
@@ -356,15 +437,12 @@ function guardarPasoEnPilaNav() {
 
 function aplicarEstadoNav(st) {
   if (!st) return;
-  APP_DATA.listado.orden = st.orden || "NODO";
+  const seguiaEnListado = FTTH_STATE.tabActual === "listado" && st.tab === "listado";
+  APP_DATA.listado.modoCerca = Boolean(st.modoCerca);
   APP_DATA.listado.nivel = st.nivel || "ROOT";
   APP_DATA.listado.nodoSeleccionado = st.nodoSeleccionado || null;
   APP_DATA.listado.expandidoCodigo = null;
-
-  document.getElementById("btnOrdenNodo")?.classList.toggle("active", APP_DATA.listado.orden === "NODO");
-  document.getElementById("btnOrdenCerca")?.classList.toggle("active", APP_DATA.listado.orden === "CERCA");
-  const col3 = document.getElementById("col3HeaderListado");
-  if (col3) col3.textContent = APP_DATA.listado.orden === "CERCA" ? "Dist." : "Nodo";
+  if (seguiaEnListado) APP_DATA.listado.animDir = "back";
 
   cambiarTab(st.tab || "caja", true);
   if (FTTH_STATE.tabActual === "listado") renderListadoExcel();
@@ -375,6 +453,25 @@ window.retrocederPasoApp = function () {
     APP_DATA.listado.busqueda = "";
     const inp = document.getElementById("inputBuscarListado");
     if (inp) inp.value = "";
+    APP_DATA.listado.animDir = "back";
+    renderListadoExcel();
+    return true;
+  }
+
+  if (FTTH_STATE.tabActual === "listado" && APP_DATA.listado.modoCerca) {
+    APP_DATA.listado.modoCerca = false;
+    APP_DATA.listado.expandidoCodigo = null;
+    APP_DATA.listado.animDir = "back";
+    renderListadoExcel();
+    return true;
+  }
+
+  if (FTTH_STATE.tabActual === "listado" && APP_DATA.listado.entradoPorGps && APP_DATA.listado.nivel === "NODO_DETALLE") {
+    APP_DATA.listado.entradoPorGps = false;
+    APP_DATA.listado.nivel = "NODOS";
+    APP_DATA.listado.nodoSeleccionado = null;
+    APP_DATA.listado.expandidoCodigo = null;
+    APP_DATA.listado.animDir = "back";
     renderListadoExcel();
     return true;
   }
@@ -386,23 +483,16 @@ window.retrocederPasoApp = function () {
   }
 
   if (FTTH_STATE.tabActual === "listado") {
-    if (APP_DATA.listado.orden === "CERCA") {
-      APP_DATA.listado.orden = "NODO";
-      document.getElementById("btnOrdenNodo")?.classList.add("active");
-      document.getElementById("btnOrdenCerca")?.classList.remove("active");
-      const col3 = document.getElementById("col3HeaderListado");
-      if (col3) col3.textContent = "Nodo";
-      renderListadoExcel();
-      return true;
-    }
     if (APP_DATA.listado.nivel === "NODO_DETALLE") {
       APP_DATA.listado.nivel = "NODOS";
       APP_DATA.listado.nodoSeleccionado = null;
+      APP_DATA.listado.animDir = "back";
       renderListadoExcel();
       return true;
     }
     if (APP_DATA.listado.nivel === "NODOS" || APP_DATA.listado.nivel === "RA") {
       APP_DATA.listado.nivel = "ROOT";
+      APP_DATA.listado.animDir = "back";
       renderListadoExcel();
       return true;
     }
@@ -415,12 +505,29 @@ window.retrocederPasoApp = function () {
   return false;
 };
 
-// ==================== NAVEGACIÓN 4 PESTAÑAS (CAJA · LOTES · MAPA · LISTADO) ====================
+// ==================== NAVEGACIÓN 4 PESTAÑAS CON TRANSICIÓN FLUIDA ====================
+function animarEntradaVista(el, dir) {
+  if (!el || !dir) return;
+  el.classList.remove("tab-anim-right", "tab-anim-left");
+  void el.offsetWidth;
+  el.classList.add(dir > 0 ? "tab-anim-right" : "tab-anim-left");
+  setTimeout(() => {
+    el.classList.remove("tab-anim-right", "tab-anim-left");
+  }, 220);
+}
+
 function cambiarTab(tab, omitirHistorial = false) {
   if (tab === "rafaga") tab = "caja";
-  if (!omitirHistorial && FTTH_STATE.tabActual !== tab) {
+  const prevTab = FTTH_STATE.tabActual;
+  const cambioReal = prevTab !== tab;
+
+  if (!omitirHistorial && cambioReal) {
     guardarPasoEnPilaNav();
   }
+
+  const prevIdx = ORDEN_TABS.indexOf(prevTab);
+  const nextIdx = ORDEN_TABS.indexOf(tab);
+  const animDir = (cambioReal && prevIdx !== -1 && nextIdx !== -1) ? (nextIdx > prevIdx ? 1 : -1) : 0;
 
   FTTH_STATE.tabActual = tab;
   document.body.classList.toggle("mode-mapa", tab === "mapa");
@@ -430,15 +537,20 @@ function cambiarTab(tab, omitirHistorial = false) {
   document.getElementById("tabMapa")?.classList.toggle("active", tab === "mapa");
   document.getElementById("tabListado")?.classList.toggle("active", tab === "listado");
 
-  const vCaja = document.getElementById("vistaCaja");
-  const vLotes = document.getElementById("vistaLotes");
-  const vMapa = document.getElementById("vistaMapa");
-  const vList = document.getElementById("vistaListado");
+  const vistas = {
+    caja: document.getElementById("vistaCaja"),
+    lotes: document.getElementById("vistaLotes"),
+    mapa: document.getElementById("vistaMapa"),
+    listado: document.getElementById("vistaListado")
+  };
 
-  if (vCaja) vCaja.style.display = tab === "caja" ? "block" : "none";
-  if (vLotes) vLotes.style.display = tab === "lotes" ? "block" : "none";
-  if (vMapa) vMapa.style.display = tab === "mapa" ? "block" : "none";
-  if (vList) vList.style.display = tab === "listado" ? "block" : "none";
+  Object.keys(vistas).forEach(k => {
+    if (vistas[k]) vistas[k].style.display = k === tab ? "block" : "none";
+  });
+
+  if (animDir !== 0 && vistas[tab]) {
+    animarEntradaVista(vistas[tab], animDir);
+  }
 
   cerrarFlotantes();
   actualizarBotonesTopBar();
@@ -446,9 +558,16 @@ function cambiarTab(tab, omitirHistorial = false) {
   if (tab === "caja" || tab === "lotes") {
     renderTarjetas();
   } else if (tab === "mapa") {
-    if (typeof iniciarOMostrarMapa === "function") iniciarOMostrarMapa();
+    if (typeof iniciarOMostrarMapa === "function") {
+      iniciarOMostrarMapa();
+      setTimeout(() => {
+        if (typeof _leafletMap !== "undefined" && _leafletMap) _leafletMap.invalidateSize();
+      }, 230);
+    }
   } else if (tab === "listado") {
+    intentarAutoDetectarNodoEnListado();
     actualizarEtiquetaPuebloListado();
+    actualizarBotonCercaDeMiUI();
     cargarRegistroDrivePueblo(false);
   }
 }
@@ -575,7 +694,6 @@ function dispararBotonVistaCajaToqueCorto(vista) {
   if (cam) cam.click();
 }
 
-// Botón 📷 directo dentro de una caja en Lotes
 function abrirCamaraEnTarjetaLote(cardId) {
   const card = APP_DATA.lotesCards.find(c => c.id === cardId);
   if (!card) return;
@@ -909,7 +1027,6 @@ async function archivosSeleccionados(event, origen) {
   await procesarListaDeArchivos(files, origen, APP_DATA.vistaPendienteInput || "Cerrada", null);
 }
 
-// 1º Lee EXIF en paralelo -> 2º Ordena y agrupa -> 3º Comprime con actualización selectiva DOM -> 4º Lanza OCR
 async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) {
   const esExtra = APP_DATA.proximaFotoEsExtra;
   const scope = APP_DATA.targetScopeInput || (FTTH_STATE.tabActual === "lotes" ? "lotes" : "caja");
@@ -940,7 +1057,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     };
   }));
 
-  if ((esPaqueteLotes || entradas.length > 1) && entradas.length > 1) {
+  if (entradas.length > 1) {
     const tienenExifReal = entradas.some(e => e.exif.hasExifDate);
     if (tienenExifReal) {
       entradas.sort((a, b) => {
@@ -1088,7 +1205,6 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
       evaluarCruceDxfDeTarjeta(card);
       fotosListas.push(fotoObj);
 
-      // Actualización selectiva solo de esta miniatura (cero parpadeos)
       actualizarMiniaturaUnicaDOM(card, fotoObj);
     } catch (_) {
       const loc = buscarFotoEnTarjetas(fotoObj.id);
@@ -1376,7 +1492,6 @@ async function procesarColaOcr() {
     }
   }
 
-  // Protección de foco: no reordenar mientras la ruleta o el modal de subida estén abiertos
   const modalSubidaAbierto = document.getElementById("confirmarSubidaModal")?.style.display === "flex";
   if (APP_DATA.ruletaAbiertaCardId || modalSubidaAbierto) {
     APP_DATA.consolidacionPendienteOcr = true;
@@ -1714,7 +1829,6 @@ function consolidarTarjetasTrasOcr() {
   }
   APP_DATA.lotesCards = trasRelectura;
 
-  // Partir tarjetas en Lotes con 2+ códigos OCR distintos
   const trasSeparar = [];
   for (const card of APP_DATA.lotesCards) {
     if (!card || card.bloqueadaCompletar || card.separadaManual || card.fotos.length <= 1) {
@@ -1834,7 +1948,6 @@ function consolidarTarjetasTrasOcr() {
     c.fotos.length > 0 || (c.cloudFotos && c.cloudFotos.length > 0) || c.mantenerVacia
   );
 
-  // Recoger fotos huérfanas en Lotes
   const confirmadas = APP_DATA.lotesCards.filter(c => Boolean(c.codigo) && !c.separadaManual);
   if (confirmadas.length > 0) {
     for (let i = APP_DATA.lotesCards.length - 1; i >= 0; i--) {
@@ -2221,7 +2334,6 @@ function construirHtmlThumbLocal(card, f) {
   `;
 }
 
-// Actualización selectiva de una sola miniatura durante ⏳ Prep. (cero parpadeos)
 function actualizarMiniaturaUnicaDOM(card, fotoObj) {
   const wrap = document.getElementById(`thumbWrap_${fotoObj.id}`);
   if (!wrap) return;
@@ -2276,7 +2388,6 @@ function construirDomTarjeta(card, esEnCaja, cloudParaCargar) {
     html += `<div class="mb-2.5">${window.FTTH_WHEEL.buildHtml(`card_${card.id}`)}</div>`;
   }
 
-  // En Pestaña Caja: aviso claro con 3 opciones si alguna foto no cuadra por OCR o GPS
   if (esEnCaja) {
     const desaj = detectarFotosDesajustadasEnCaja(card);
     if (desaj.length > 0) {
@@ -2363,9 +2474,7 @@ function actualizarBotonesCamaraCaja() {
   document.querySelectorAll("#vistaCaja .js-cam-vista-btn[data-vista]").forEach(btn => {
     const v = btn.getAttribute("data-vista");
     btn.classList.toggle("loaded", hechas.has(v));
-    if (v === "Potencia") {
-      btn.style.display = esNoCto ? "none" : "flex";
-    }
+    if (v === "Potencia") btn.style.display = esNoCto ? "none" : "flex";
   });
   const grid = document.getElementById("cam4GridCaja");
   if (grid) grid.style.gridTemplateColumns = esNoCto ? "repeat(3, 1fr)" : "repeat(4, 1fr)";
@@ -2384,7 +2493,6 @@ function renderTarjetas() {
 
   const cloudParaCargar = [];
 
-  // 1) Pestaña CAJA
   if (contCaja) {
     contCaja.innerHTML = "";
     if (APP_DATA.cajaCard) {
@@ -2398,11 +2506,10 @@ function renderTarjetas() {
     btnSubirCaja.textContent = `☁️ Subir ${hayCloudCaja ? plural(nNuevasCaja, "foto nueva", "fotos nuevas") : plural(nNuevasCaja, "foto", "fotos")}`;
   }
 
-  // 2) Pestaña LOTES
   if (contLotes) {
     contLotes.innerHTML = "";
     if (APP_DATA.lotesCards.length === 0) {
-      contLotes.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-6">Sin lotes pendientes</div>`;
+      contLotes.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin lotes pendientes</div>`;
     } else {
       APP_DATA.lotesCards.forEach(c => contLotes.appendChild(construirDomTarjeta(c, false, cloudParaCargar)));
     }
@@ -2810,16 +2917,22 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
   if (contexto === "ESTADO_RED") {
     APP_DATA.listado.pueblo = pueblo;
     APP_DATA.listado.provincia = provincia;
+    APP_DATA.listado.puebloElegidoManual = true;
+    APP_DATA.listado.autoNodoAplicado = true;
+    APP_DATA.listado.entradoPorGps = false;
+    APP_DATA.listado.modoCerca = false;
     APP_DATA.listado.nivel = "ROOT";
     APP_DATA.listado.nodoSeleccionado = null;
     APP_DATA.listado.expandidoCodigo = null;
     APP_DATA.listado.busqueda = "";
     APP_DATA.listado.limiteCercanas = 60;
+    APP_DATA.listado.animDir = "back";
     const inp = document.getElementById("inputBuscarListado");
     if (inp) inp.value = "";
     localStorage.setItem("ftth_last_pueblo", pueblo);
     localStorage.setItem("ftth_last_prov", provincia);
     actualizarEtiquetaPuebloListado();
+    actualizarBotonCercaDeMiUI();
     cargarRegistroDrivePueblo(false);
     return;
   }
@@ -2999,7 +3112,6 @@ function abrirConfirmacionSubida(scope = null) {
   const tarjetasConFotos = fuente.filter(c => c.fotos.some(f => !f.cargando));
   if (!tarjetasConFotos.length) return;
 
-  // Decisiones por duplicado empiezan vacías (ningún botón preseleccionado)
   APP_DATA.confirmacionPendiente = {
     scope: sc,
     tarjetas: tarjetasConFotos,
@@ -3182,7 +3294,6 @@ async function ejecutarSubidaConfirmada() {
     });
   });
 
-  // Limpiar fotos marcadas como Omitir al finalizar la subida
   const limpiarOmitidas = () => {
     omitidas.forEach(om => {
       const card = buscarTarjetaPorId(om.cardId);
@@ -3474,7 +3585,6 @@ async function restaurarSesionLocal() {
     return;
   }
 
-  // Migración automática limpia desde sesión v4.7 si existiera
   const savedOld = await idbGet("meta", "sesion_actual");
   if (Array.isArray(savedOld) && savedOld.length > 0) {
     const hidratadas = [];
@@ -3626,7 +3736,6 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
   const provincia = obtenerProvinciaDePueblo(pueblo);
   const est = typeof obtenerEstadoElementoEnDrive === "function" ? obtenerEstadoElementoEnDrive(pueblo, codigo) : null;
 
-  // Si en 📷 Caja ya había fotos nuevas sin subir de OTRA caja, moverla automáticamente a 🗂️ Lotes
   if (
     APP_DATA.cajaCard &&
     (APP_DATA.cajaCard.pueblo !== pueblo || APP_DATA.cajaCard.codigo !== codigo) &&
@@ -3648,7 +3757,6 @@ window.iniciarCompletarElemento = async function (pueblo, codigo, tipo, lat, lng
       card.folderUrl = est.folderUrl || "";
     }
   } else {
-    // ¿Estaba ya en Lotes? La traemos a 📷 Caja
     const idxLote = APP_DATA.lotesCards.findIndex(c => c.pueblo === pueblo && c.codigo === codigo);
     if (idxLote !== -1) {
       card = APP_DATA.lotesCards.splice(idxLote, 1)[0];
@@ -3874,17 +3982,15 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
 
     APP_DATA.listado.pueblo = puebloReal;
     APP_DATA.listado.provincia = provReal;
-    APP_DATA.listado.orden = "NODO";
+    APP_DATA.listado.puebloElegidoManual = true;
+    APP_DATA.listado.autoNodoAplicado = true;
+    APP_DATA.listado.entradoPorGps = false;
+    APP_DATA.listado.modoCerca = false;
     APP_DATA.listado.filtroEstado = "TODAS";
     APP_DATA.listado.busqueda = "";
 
     const inp = document.getElementById("inputBuscarListado");
     if (inp) inp.value = "";
-    document.getElementById("btnOrdenNodo")?.classList.add("active");
-    document.getElementById("btnOrdenCerca")?.classList.remove("active");
-    const col3 = document.getElementById("col3HeaderListado");
-    if (col3) col3.textContent = "Nodo";
-
     cambiarFiltroEstadoListado("TODAS");
 
     if (info && info.tipo === "EMPALME_RA") {
@@ -3901,6 +4007,7 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
 
     cambiarTab("listado", true);
     actualizarEtiquetaPuebloListado();
+    actualizarBotonCercaDeMiUI();
     await cargarRegistroDrivePueblo(false);
 
     setTimeout(() => {
@@ -3910,10 +4017,77 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
   } catch (_) {}
 };
 
-// ==================== PESTAÑA 4: LISTADO (TARJETAS SEPARADAS + PAGINACIÓN LIGERA) ====================
+// ==================== PESTAÑA 4: LISTADO v4.9 (AUTO-NODO GPS ≤300 m, CERCA DE MÍ Y 2 COLS) ====================
 function actualizarEtiquetaPuebloListado() {
   const el = document.getElementById("txtEstadoPueblo");
   if (el) el.textContent = `📍 ${APP_DATA.listado.pueblo} (${APP_DATA.listado.provincia})`;
+}
+
+function actualizarBotonCercaDeMiUI() {
+  const btn = document.getElementById("btnCercaDeMiListado");
+  if (!btn) return;
+  const hayGps = Boolean(FTTH_STATE.gpsLive && FTTH_STATE.gpsLive.ok);
+  btn.style.display = hayGps ? "inline-flex" : "none";
+  btn.classList.toggle("active", Boolean(APP_DATA.listado.modoCerca));
+}
+
+function intentarAutoDetectarNodoEnListado() {
+  if (APP_DATA.listado.autoNodoAplicado || APP_DATA.listado.puebloElegidoManual) return false;
+  if (!FTTH_STATE.gpsLive || !FTTH_STATE.gpsLive.ok) return false;
+
+  const match = buscarPuebloYCercanosPorGps(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng);
+  if (!match || !match.pueblo || typeof match.distMin !== "number" || match.distMin > 300) return false;
+  if (!Array.isArray(match.cercanos) || match.cercanos.length === 0) return false;
+
+  const masCercano = match.cercanos[0];
+  const info = normalizarCodigoStrict(masCercano.codigo);
+  const tipo = masCercano.tipo || (info ? info.tipo : "CTO");
+
+  APP_DATA.listado.pueblo = match.pueblo;
+  APP_DATA.listado.provincia = match.provincia || obtenerProvinciaDePueblo(match.pueblo);
+  APP_DATA.listado.autoNodoAplicado = true;
+  APP_DATA.listado.modoCerca = false;
+  APP_DATA.listado.expandidoCodigo = null;
+
+  if (tipo === "EMPALME_RA") {
+    APP_DATA.listado.nivel = "RA";
+    APP_DATA.listado.nodoSeleccionado = null;
+    APP_DATA.listado.entradoPorGps = false;
+  } else {
+    const nodoNombre = masCercano.nodo || (info ? info.nodo : "Nodo 01");
+    APP_DATA.listado.nivel = "NODO_DETALLE";
+    APP_DATA.listado.nodoSeleccionado = nodoNombre;
+    APP_DATA.listado.entradoPorGps = true;
+  }
+
+  localStorage.setItem("ftth_last_pueblo", APP_DATA.listado.pueblo);
+  localStorage.setItem("ftth_last_prov", APP_DATA.listado.provincia);
+  actualizarEtiquetaPuebloListado();
+  return true;
+}
+
+function toggleModoCercaDeMiListado() {
+  if (!FTTH_STATE.gpsLive || !FTTH_STATE.gpsLive.ok) {
+    mostrarToast("Sin señal GPS todavía");
+    return;
+  }
+  const activar = !APP_DATA.listado.modoCerca;
+  if (activar) {
+    guardarPasoEnPilaNav();
+    const match = buscarPuebloYCercanosPorGps(FTTH_STATE.gpsLive.lat, FTTH_STATE.gpsLive.lng);
+    if (match && match.pueblo && !APP_DATA.listado.puebloElegidoManual && match.pueblo !== APP_DATA.listado.pueblo) {
+      APP_DATA.listado.pueblo = match.pueblo;
+      APP_DATA.listado.provincia = match.provincia || obtenerProvinciaDePueblo(match.pueblo);
+      actualizarEtiquetaPuebloListado();
+      cargarRegistroDrivePueblo(false);
+    }
+  }
+  APP_DATA.listado.modoCerca = activar;
+  APP_DATA.listado.expandidoCodigo = null;
+  APP_DATA.listado.limiteCercanas = 60;
+  APP_DATA.listado.animDir = activar ? "in" : "back";
+  actualizarBotonCercaDeMiUI();
+  renderListadoExcel();
 }
 
 async function cargarRegistroDrivePueblo(forzarEscaneo = false) {
@@ -4236,18 +4410,6 @@ function cambiarBusquedaListado(val) {
   renderListadoExcel();
 }
 
-function cambiarOrdenListado(modo) {
-  if (APP_DATA.listado.orden !== modo) guardarPasoEnPilaNav();
-  APP_DATA.listado.orden = modo;
-  APP_DATA.listado.expandidoCodigo = null;
-  APP_DATA.listado.limiteCercanas = 60;
-  document.getElementById("btnOrdenNodo")?.classList.toggle("active", modo === "NODO");
-  document.getElementById("btnOrdenCerca")?.classList.toggle("active", modo === "CERCA");
-  const col3 = document.getElementById("col3HeaderListado");
-  if (col3) col3.textContent = modo === "CERCA" ? "Dist." : "Nodo";
-  renderListadoExcel();
-}
-
 function cambiarFiltroCercanas(tipoKey) {
   APP_DATA.listado.filtroCercanas = tipoKey;
   APP_DATA.listado.expandidoCodigo = null;
@@ -4262,13 +4424,29 @@ function verMasEnListado() {
 
 function navegarNivelListado(nivel, nodoNombre = null) {
   guardarPasoEnPilaNav();
+  APP_DATA.listado.modoCerca = false;
+  APP_DATA.listado.entradoPorGps = false;
   APP_DATA.listado.nivel = nivel;
   APP_DATA.listado.nodoSeleccionado = nodoNombre;
   APP_DATA.listado.expandidoCodigo = null;
+  APP_DATA.listado.animDir = "in";
+  actualizarBotonCercaDeMiUI();
   renderListadoExcel();
 }
 
-function crearElementoFilaListado(f, mostrarDistancia) {
+function crearEncabezadoColumnasListado(modoCol3) {
+  const cols = document.createElement("div");
+  if (!modoCol3) {
+    cols.className = "list-cols-head cols-2";
+    cols.innerHTML = `<span>Elemento</span><span class="text-right">Vistas</span>`;
+  } else {
+    cols.className = "list-cols-head cols-3";
+    cols.innerHTML = `<span>Elemento</span><span>Vistas</span><span class="text-right">${modoCol3 === "DIST" ? "Dist." : "Nodo"}</span>`;
+  }
+  return cols;
+}
+
+function crearElementoFilaListado(f, modoCol3) {
   const wrap = document.createElement("div");
   wrap.className = "excel-row-wrap";
   wrap.id = `rowList_${f.codigo}`;
@@ -4286,21 +4464,27 @@ function crearElementoFilaListado(f, mostrarDistancia) {
       <span class="ev-txt ${f.vistas["Panorámica"] ? "ok" : "miss"}">Pn</span>
     `;
 
-  let col3 = f.nodo === "Empalmes RA" ? "R.A." : `N-${String(f.numNodo).padStart(2, "0")}`;
-  if (mostrarDistancia) col3 = f.dist === null ? "Sin GPS" : formatearDistanciaHumana(f.dist);
+  const rowCls = modoCol3 ? "excel-row cols-3" : "excel-row cols-2";
+  let col3Html = "";
+  if (modoCol3) {
+    const col3Txt = modoCol3 === "DIST"
+      ? (f.dist === null ? "Sin GPS" : formatearDistanciaHumana(f.dist))
+      : (f.nodo === "Empalmes RA" ? "R.A." : `N-${String(f.numNodo).padStart(2, "0")}`);
+    col3Html = `<div class="text-right text-[11.5px] font-mono text-zinc-400">${escapeHtml(col3Txt)}</div>`;
+  }
 
   const expandida = APP_DATA.listado.expandidoCodigo === f.codigo;
 
   wrap.innerHTML = `
-    <div class="excel-row" onclick="toggleFilaListado('${escapeJsAttr(f.codigo)}')">
+    <div class="${rowCls}" onclick="toggleFilaListado('${escapeJsAttr(f.codigo)}')">
       <div class="${f.completo ? "excel-code-ok" : "excel-code-pend"}">
         ${f.completo ? "🟢" : "🟠"} ${escapeHtml(f.codigoVisible)}
       </div>
       <div class="excel-v-pills">
         ${vLetras}
-        <span class="text-[10px] text-zinc-500 font-mono ml-1.5">${f.hechas}/${f.total}</span>
+        <span class="text-[10.5px] text-zinc-500 font-mono ml-1.5">${f.hechas}/${f.total}</span>
       </div>
-      <div class="text-right text-[11px] font-mono text-zinc-400">${escapeHtml(col3)}</div>
+      ${col3Html}
     </div>
   `;
 
@@ -4312,14 +4496,14 @@ function crearElementoFilaListado(f, mostrarDistancia) {
       : `<span class="text-amber-300 font-semibold">🟠 ${escapeHtml(textoFaltanVistas(f.faltan))}</span>`;
 
     const mapsLink = (f.lat !== null && f.lng !== null)
-      ? `<a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}" target="_blank" class="small-btn">📍 Ver ubicación</a>`
+      ? `<a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}" target="_blank" class="small-btn">📍 Ubicación</a>`
       : "";
     const driveLink = f.folderUrl ? `<a href="${f.folderUrl}" target="_blank" class="small-btn">📂 Carpeta</a>` : "";
-    const txtBtnFoto = f.numArchivos > 0 ? "📸 Añadir más fotos" : "📸 Añadir fotos";
+    const txtBtnFoto = f.numArchivos > 0 ? "📸 Añadir más" : "📸 Añadir fotos";
 
     exp.innerHTML = `
-      <div class="text-[11.5px] mb-2">${faltanTxt}</div>
-      <div id="expFotos_${escapeHtml(f.codigo)}" class="thumbs mb-2.5"></div>
+      <div class="text-[12px] mb-2.5">${faltanTxt}</div>
+      <div id="expFotos_${escapeHtml(f.codigo)}" class="thumbs mb-3"></div>
       <div class="flex flex-wrap gap-2">
         ${mapsLink}
         ${driveLink}
@@ -4352,23 +4536,30 @@ function crearTarjetaGrupoListado(claseGrupo, icono, titulo, filas, esUnicoNodo 
   `;
   card.appendChild(head);
 
-  const cols = document.createElement("div");
-  cols.className = "list-group-cols";
-  cols.innerHTML = `<span>Elemento</span><span>Vistas</span><span class="text-right">Nodo</span>`;
-  card.appendChild(cols);
-
-  filas.forEach(f => card.appendChild(crearElementoFilaListado(f, false)));
+  // 2 columnas limpias dentro del nodo (sin columna redundante Nodo)
+  card.appendChild(crearEncabezadoColumnasListado(null));
+  filas.forEach(f => card.appendChild(crearElementoFilaListado(f, null)));
   return card;
+}
+
+function aplicarAnimacionListado(cont) {
+  if (!cont || !APP_DATA.listado.animDir) return;
+  const cls = APP_DATA.listado.animDir === "back" ? "list-anim-back" : "list-anim-in";
+  APP_DATA.listado.animDir = "";
+  cont.classList.remove("list-anim-in", "list-anim-back");
+  void cont.offsetWidth;
+  cont.classList.add(cls);
+  setTimeout(() => cont.classList.remove("list-anim-in", "list-anim-back"), 210);
 }
 
 function renderListadoExcel() {
   const cont = document.getElementById("contenedorListadoExcel");
   const resumenEl = document.getElementById("resumenGlobalListado");
-  const headEl = document.getElementById("excelHeadRow");
   const filtrosBar = document.getElementById("filtrosCercanasBar");
   const tableWrap = cont ? cont.closest(".excel-table-wrap") : null;
   if (!cont) return;
 
+  actualizarBotonCercaDeMiUI();
   if (tableWrap) tableWrap.classList.remove("sectioned-mode");
 
   const todas = construirFilasListadoPueblo(APP_DATA.listado.pueblo);
@@ -4380,10 +4571,9 @@ function renderListadoExcel() {
     resumenEl.innerHTML = `Total: <b class="text-white">${totalGlobal}</b> · <span class="text-emerald-400 font-bold">🟢 ${verdesGlobal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendGlobal}</span>`;
   }
 
-  // MODO BUSCADOR (paginado 60 en 60)
+  // 1) MODO BUSCADOR
   if (APP_DATA.listado.busqueda) {
     if (filtrosBar) filtrosBar.style.display = "none";
-    if (headEl) headEl.style.display = "grid";
 
     const intent = parsearIntencionBusqueda(APP_DATA.listado.busqueda);
     const puntuadas = [];
@@ -4402,12 +4592,16 @@ function renderListadoExcel() {
       cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin resultados para «${escapeHtml(APP_DATA.listado.busqueda)}».</div>`;
       return;
     }
+
+    const modoCol3 = APP_DATA.listado.modoCerca ? "DIST" : "NODO";
+    cont.appendChild(crearEncabezadoColumnasListado(modoCol3));
+
     const vis = puntuadas.slice(0, APP_DATA.listado.limiteCercanas);
-    vis.forEach(x => cont.appendChild(crearElementoFilaListado(x.fila, APP_DATA.listado.orden === "CERCA")));
+    vis.forEach(x => cont.appendChild(crearElementoFilaListado(x.fila, modoCol3)));
     if (puntuadas.length > vis.length) {
       const btnMas = document.createElement("button");
       btnMas.type = "button";
-      btnMas.className = "w-full py-2.5 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
+      btnMas.className = "w-full py-3 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
       btnMas.textContent = `Ver más (${vis.length}/${puntuadas.length})`;
       btnMas.onclick = verMasEnListado;
       cont.appendChild(btnMas);
@@ -4415,8 +4609,8 @@ function renderListadoExcel() {
     return;
   }
 
-  // MODO MÁS CERCANAS (paginado 60 en 60)
-  if (APP_DATA.listado.orden === "CERCA") {
+  // 2) MODO CERCA DE MÍ (píldora discreta 📍 Cerca de mí)
+  if (APP_DATA.listado.modoCerca) {
     if (filtrosBar) {
       filtrosBar.style.display = "flex";
       filtrosBar.innerHTML = "";
@@ -4430,7 +4624,6 @@ function renderListadoExcel() {
       });
     }
 
-    if (headEl) headEl.style.display = "grid";
     let filas = todas.filter(f => pasaFiltroEstado(f));
     if (APP_DATA.listado.filtroCercanas !== "TODAS") {
       filas = filas.filter(f => f.tipo === APP_DATA.listado.filtroCercanas);
@@ -4442,24 +4635,44 @@ function renderListadoExcel() {
     });
 
     cont.innerHTML = "";
+
+    // 1º Barra Atrás + Título
+    const bar = document.createElement("div");
+    bar.className = "list-subbar";
+    bar.innerHTML = `
+      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
+      <span class="text-[13px] font-extrabold text-sky-300">📍 Cerca de mí (${filas.length})</span>
+      <span></span>
+    `;
+    cont.appendChild(bar);
+
     if (!filas.length) {
-      cont.innerHTML = `<div class="text-center text-zinc-500 text-[12px] py-8">Sin elementos con este filtro.</div>`;
+      const empty = document.createElement("div");
+      empty.className = "text-center text-zinc-500 text-[12px] py-8";
+      empty.textContent = "Sin elementos con este filtro.";
+      cont.appendChild(empty);
+      aplicarAnimacionListado(cont);
       return;
     }
+
+    // 2º Encabezados debajo del título
+    cont.appendChild(crearEncabezadoColumnasListado("DIST"));
+
     const vis = filas.slice(0, APP_DATA.listado.limiteCercanas);
-    vis.forEach(f => cont.appendChild(crearElementoFilaListado(f, true)));
+    vis.forEach(f => cont.appendChild(crearElementoFilaListado(f, "DIST")));
     if (filas.length > vis.length) {
       const btnMas = document.createElement("button");
       btnMas.type = "button";
-      btnMas.className = "w-full py-2.5 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
+      btnMas.className = "w-full py-3 text-[12px] font-bold text-sky-300 bg-zinc-900/70 hover:bg-zinc-800/80 border-t border-white/10";
       btnMas.textContent = `Ver más (${vis.length}/${filas.length})`;
       btnMas.onclick = verMasEnListado;
       cont.appendChild(btnMas);
     }
+    aplicarAnimacionListado(cont);
     return;
   }
 
-  // MODO POR NODO
+  // 3) MODO POR NODO (defecto)
   if (filtrosBar) filtrosBar.style.display = "none";
   const empalmesRA = todas.filter(f => f.tipo === "EMPALME_RA");
   const elementosRedDist = todas.filter(f => f.tipo !== "EMPALME_RA");
@@ -4473,7 +4686,6 @@ function renderListadoExcel() {
   const listaNodos = Array.from(mapaNodos.values()).sort((a, b) => (a.numNodo - b.numNodo) || a.nombre.localeCompare(b.nombre));
 
   if (APP_DATA.listado.nivel === "ROOT") {
-    if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
     const wrap = document.createElement("div");
     wrap.className = "elem-cat-list";
@@ -4507,37 +4719,47 @@ function renderListadoExcel() {
     wrap.appendChild(cN);
 
     cont.appendChild(wrap);
+    aplicarAnimacionListado(cont);
     return;
   }
 
   if (APP_DATA.listado.nivel === "RA") {
     const filas = empalmesRA.filter(f => pasaFiltroEstado(f)).sort((a, b) => (a.numCaja - b.numCaja) || a.codigo.localeCompare(b.codigo));
-    if (headEl) headEl.style.display = "grid";
     cont.innerHTML = "";
+
+    // 1º Barra Atrás + Título
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-      <span class="text-[12.5px] font-extrabold text-sky-300">🔗 Empalmes R.A. (${filas.length})</span>
+      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
+      <span class="text-[13px] font-extrabold text-sky-300">🔗 Empalmes R.A. (${filas.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
+
     if (!filas.length) {
-      cont.innerHTML += `<div class="text-center text-zinc-500 text-[12px] py-8">Sin empalmes R.A.</div>`;
+      const empty = document.createElement("div");
+      empty.className = "text-center text-zinc-500 text-[12px] py-8";
+      empty.textContent = "Sin empalmes R.A.";
+      cont.appendChild(empty);
+      aplicarAnimacionListado(cont);
       return;
     }
-    filas.forEach(f => cont.appendChild(crearElementoFilaListado(f, false)));
+
+    // 2º Encabezados debajo del título (2 cols)
+    cont.appendChild(crearEncabezadoColumnasListado(null));
+    filas.forEach(f => cont.appendChild(crearElementoFilaListado(f, null)));
+    aplicarAnimacionListado(cont);
     return;
   }
 
   if (APP_DATA.listado.nivel === "NODOS") {
-    if (headEl) headEl.style.display = "none";
     cont.innerHTML = "";
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-      <span class="text-[12.5px] font-extrabold text-sky-300">🏢 Nodos (${listaNodos.length})</span>
+      <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">‹ Atrás</button>
+      <span class="text-[13px] font-extrabold text-sky-300">🏢 Nodos (${listaNodos.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
@@ -4549,7 +4771,11 @@ function renderListadoExcel() {
     });
 
     if (!nodosFiltrados.length) {
-      cont.innerHTML += `<div class="text-center text-zinc-500 text-[12px] py-8">Sin nodos con este filtro.</div>`;
+      const empty = document.createElement("div");
+      empty.className = "text-center text-zinc-500 text-[12px] py-8";
+      empty.textContent = "Sin nodos con este filtro.";
+      cont.appendChild(empty);
+      aplicarAnimacionListado(cont);
       return;
     }
 
@@ -4572,12 +4798,15 @@ function renderListadoExcel() {
       wrap.appendChild(card);
     });
     cont.appendChild(wrap);
+    aplicarAnimacionListado(cont);
     return;
   }
 
+  // NODO_DETALLE
   const nodoObj = listaNodos.find(n => n.nombre === APP_DATA.listado.nodoSeleccionado);
   if (!nodoObj) {
     APP_DATA.listado.nivel = "NODOS";
+    APP_DATA.listado.entradoPorGps = false;
     renderListadoExcel();
     return;
   }
@@ -4589,17 +4818,17 @@ function renderListadoExcel() {
 
   const okNodoTotal = nodoObj.items.filter(x => x.completo).length;
   const pendNodoTotal = nodoObj.items.length - okNodoTotal;
+  const txtBack = APP_DATA.listado.entradoPorGps ? "‹ Ver todos" : "‹ Atrás";
 
   if (tableWrap) tableWrap.classList.add("sectioned-mode");
-  if (headEl) headEl.style.display = "none";
   cont.innerHTML = "";
 
   const bar = document.createElement("div");
   bar.className = "list-subbar-standalone";
   bar.innerHTML = `
-    <button type="button" class="small-btn !py-1 !px-2.5" onclick="window.retrocederPasoApp()">‹ Atrás</button>
-    <span class="text-[13px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
-    <span class="text-[11px] font-mono"><span class="text-emerald-400 font-bold">🟢 ${okNodoTotal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendNodoTotal}</span></span>
+    <button type="button" class="small-btn !py-1.5 !px-3" onclick="window.retrocederPasoApp()">${txtBack}</button>
+    <span class="text-[13.5px] font-extrabold text-sky-300">🏢 ${escapeHtml(nodoObj.nombre)}</span>
+    <span class="text-[11.5px] font-mono"><span class="text-emerald-400 font-bold">🟢 ${okNodoTotal}</span> · <span class="text-amber-400 font-bold">🟠 ${pendNodoTotal}</span></span>
   `;
   cont.appendChild(bar);
 
@@ -4608,12 +4837,14 @@ function renderListadoExcel() {
     empty.className = "list-group-card text-center text-zinc-500 text-[12px] py-8";
     empty.textContent = "Sin elementos con este filtro.";
     cont.appendChild(empty);
+    aplicarAnimacionListado(cont);
     return;
   }
 
   if (mostrarNodo) cont.appendChild(crearTarjetaGrupoListado("group-nodo", "🏢", "Nodo", [filaPropioNodo], true));
   if (empNodo.length > 0) cont.appendChild(crearTarjetaGrupoListado("group-emp", "🔀", "Empalmes R.D.", empNodo, false));
   if (ctoNodo.length > 0) cont.appendChild(crearTarjetaGrupoListado("group-cto", "📦", "CTO's", ctoNodo, false));
+  aplicarAnimacionListado(cont);
 }
 
 function toggleFilaListado(codigo) {
