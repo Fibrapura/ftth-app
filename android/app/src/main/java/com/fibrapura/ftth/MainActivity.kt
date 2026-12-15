@@ -105,7 +105,9 @@ class MainActivity : AppCompatActivity() {
         val mediaId: Long,
         val fileNameNorm: String,
         val dateMs: Long,
-        val inCaja: Boolean
+        val inCaja: Boolean,
+        val label: String,
+        val toastMsg: String
     )
 
     private val permLauncher = registerForActivityResult(
@@ -186,12 +188,27 @@ class MainActivity : AppCompatActivity() {
                 val lista = ArrayList<LoadedPhotoRef>(arr.length())
                 for (i in 0 until arr.length()) {
                     val it = arr.optJSONObject(i) ?: continue
+                    val inCaja = it.optBoolean("inCaja", false)
+                    val rawLabel = it.optString("label", "").trim()
+                    val rawToast = it.optString("toastMsg", "").trim()
+                    val labelFinal = when {
+                        rawLabel.isNotEmpty() -> rawLabel
+                        inCaja -> "✓ En Una caja"
+                        else -> "✓ En Varias cajas"
+                    }
+                    val toastFinal = when {
+                        rawToast.isNotEmpty() -> rawToast
+                        inCaja -> "Ya está añadida en la pestaña Una caja"
+                        else -> "Ya está añadida en la pestaña Varias cajas"
+                    }
                     lista.add(
                         LoadedPhotoRef(
                             mediaId = it.optLong("mediaId", 0L),
                             fileNameNorm = normalizarNombreArchivo(it.optString("fileName", "")),
                             dateMs = it.optLong("dateMs", 0L),
-                            inCaja = it.optBoolean("inCaja", false)
+                            inCaja = inCaja,
+                            label = labelFinal,
+                            toastMsg = toastFinal
                         )
                     )
                 }
@@ -599,6 +616,7 @@ class MainActivity : AppCompatActivity() {
 
             var lat: Double? = null
             var lng: Double? = null
+            var gpsAcc: Double? = null
             var dateMs = item.dateMs
             var orientation = ExifInterface.ORIENTATION_NORMAL
             try {
@@ -607,6 +625,10 @@ class MainActivity : AppCompatActivity() {
                 if (ll != null && ll.size == 2 && (abs(ll[0]) > 0.01 || abs(ll[1]) > 0.01)) {
                     lat = ll[0]
                     lng = ll[1]
+                }
+                val accRaw = exif.getAttributeDouble(ExifInterface.TAG_GPS_H_POSITIONING_ERROR, -1.0)
+                if (accRaw > 0.0) {
+                    gpsAcc = accRaw
                 }
                 dateMs = parsearFechaExifMs(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL), item.dateMs)
                 orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -654,6 +676,9 @@ class MainActivity : AppCompatActivity() {
                     put("lat", lat)
                     put("lng", lng)
                 }
+                if (gpsAcc != null) {
+                    put("gpsAcc", gpsAcc)
+                }
             }
         } catch (_: Exception) {
             return null
@@ -670,7 +695,7 @@ class MainActivity : AppCompatActivity() {
         val loadedBadge: TextView
     )
 
-    // ==================== GALERÍA NATIVA UNIFICADA ("✓ En Caja" VERDE · "✓ En Lotes" AZUL) ====================
+    // ==================== GALERÍA NATIVA DINÁMICA ("✓ En Una caja" VERDE · "✓ En Varias cajas" AZUL) ====================
     private fun abrirGaleriaNativaGps(isMultiple: Boolean, vistaDirecta: String?) {
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         var resuelto = false
@@ -954,12 +979,12 @@ class MainActivity : AppCompatActivity() {
                     }
                     val loadedBadge = TextView(this@MainActivity).apply {
                         setTextColor(Color.WHITE)
-                        textSize = 10f
+                        textSize = 9.5f
                         setTypeface(null, Typeface.BOLD)
                         gravity = Gravity.CENTER
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(7), dp(3), dp(7), dp(3))
+                        setPadding(dp(6), dp(3), dp(6), dp(3))
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -990,9 +1015,9 @@ class MainActivity : AppCompatActivity() {
                     h.selBadge.visibility = View.GONE
                     h.loadedDim.visibility = View.VISIBLE
                     h.loadedBadge.visibility = View.VISIBLE
+                    h.loadedBadge.text = loadedRef.label
 
                     if (loadedRef.inCaja) {
-                        h.loadedBadge.text = "✓ En Caja"
                         h.loadedBadge.setTextColor(Color.parseColor("#d1fae5"))
                         h.loadedBadge.background = GradientDrawable().apply {
                             setColor(Color.parseColor("#dd047857"))
@@ -1000,7 +1025,6 @@ class MainActivity : AppCompatActivity() {
                             setStroke(dp(1), Color.parseColor("#6ee7b7"))
                         }
                     } else {
-                        h.loadedBadge.text = "✓ En Lotes"
                         h.loadedBadge.setTextColor(Color.parseColor("#e0f2fe"))
                         h.loadedBadge.background = GradientDrawable().apply {
                             setColor(Color.parseColor("#dd0369a1"))
@@ -1158,12 +1182,7 @@ class MainActivity : AppCompatActivity() {
 
             val yaCargada = buscarFotoYaCargada(item, snapshotLoadedRefs)
             if (yaCargada != null) {
-                val msg = if (yaCargada.inCaja) {
-                    "Ya está añadida en la pestaña Caja"
-                } else {
-                    "Ya está añadida en la pestaña Lotes"
-                }
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, yaCargada.toastMsg, Toast.LENGTH_SHORT).show()
                 return@setOnItemClickListener
             }
 
