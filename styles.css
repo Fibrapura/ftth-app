@@ -146,7 +146,7 @@ body.mode-mapa .global-banners {
   will-change: transform;
 }
 .tab-pane.is-swipe-snap {
-  transition: transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
@@ -201,7 +201,7 @@ body.mode-mapa .global-banners {
 }
 .nav-item:active { transform: scale(0.94); }
 .nav-ico { font-size: 18px; line-height: 1; }
-.nav-lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.01em; line-height: 1; }
+.nav-lbl { font-size: 11px; font-weight: 700; letter-spacing: 0.01em; line-height: 1; white-space: nowrap; }
 
 .nav-item.active {
   background: var(--accent-bg);
@@ -212,7 +212,7 @@ body.mode-mapa .global-banners {
 .tab-badge {
   position: absolute;
   top: 4px;
-  right: calc(50% - 24px);
+  right: calc(50% - 30px);
   background: #0284c7;
   color: #ffffff;
   font-family: 'JetBrains Mono', monospace;
@@ -253,6 +253,59 @@ body.mode-mapa .global-banners {
   .tab-pane.pane-mapa {
     padding: 0 14px 14px 14px;
   }
+}
+
+/* ==================== INTERRUPTOR ⚡ MODO LIGERO (AJUSTES) ==================== */
+.lite-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #171720;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 9px 11px;
+  cursor: pointer;
+}
+.lite-switch {
+  position: relative;
+  display: inline-block;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+}
+.lite-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.lite-switch-slider {
+  position: absolute;
+  inset: 0;
+  background: #2c2c38;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+  transition: background 0.18s, border-color 0.18s;
+}
+.lite-switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  left: 2px;
+  top: 2px;
+  border-radius: 9999px;
+  background: #e4e4e7;
+  transition: transform 0.18s;
+}
+.lite-switch input:checked + .lite-switch-slider {
+  background: #0284c7;
+  border-color: #38bdf8;
+}
+.lite-switch input:checked + .lite-switch-slider::before {
+  transform: translateX(18px);
+  background: #ffffff;
 }
 
 /* ==================== ANIMACIONES DE EMPUJE SIMULTÁNEO (~210 ms) ==================== */
@@ -337,12 +390,62 @@ select:focus, input:focus {
   gap: 8px;
 }
 
-/* ==================== 4 BOTONES CÁMARA EN CAJA ==================== */
+.away-warn-banner {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty-state-box {
+  text-align: center;
+  padding: 18px 14px;
+  margin-top: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed rgba(255, 255, 255, 0.1);
+}
+.empty-state-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #d4d4d8;
+  margin-bottom: 3px;
+}
+.empty-state-sub {
+  font-size: 11.5px;
+  color: #8b8b97;
+  line-height: 1.4;
+}
+
+/* ==================== 4 BOTONES CÁMARA EN UNA CAJA ==================== */
+.cam-hint-bar-top {
+  text-align: center;
+  font-size: 10.5px;
+  color: #a1a1aa;
+  margin-bottom: 7px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.ocr-hint-inline {
+  text-align: center;
+  font-size: 10.5px;
+  font-family: 'JetBrains Mono', monospace;
+  color: #38bdf8;
+  margin-bottom: 6px;
+  font-weight: 700;
+}
+
 .cam-4-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 7px;
-  margin-bottom: 5px;
+  margin-bottom: 7px;
 }
 .btn-cam-direct {
   position: relative;
@@ -351,9 +454,9 @@ select:focus, input:focus {
   border: 1px solid rgba(147, 197, 253, 0.38);
   box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.2), 0 6px 14px -5px rgba(30, 64, 175, 0.52);
   color: #ffffff;
-  padding: 8px 4px;
+  padding: 8px 3px;
   border-radius: 13px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
   text-align: center;
@@ -372,6 +475,7 @@ select:focus, input:focus {
 .btn-cam-direct > * { position: relative; z-index: 2; pointer-events: none; }
 .btn-cam-direct:active { transform: scale(0.95); }
 .btn-cam-direct .cam-icon { font-size: 16px; line-height: 1; }
+.btn-cam-direct .cam-lbl { line-height: 1.1; white-space: nowrap; }
 .btn-cam-direct.loaded {
   background: linear-gradient(180deg, #059669 0%, #047857 100%);
   border-color: rgba(110, 231, 183, 0.58);
@@ -392,10 +496,12 @@ select:focus, input:focus {
   transition: width 0.6s linear;
 }
 
-.cam-hint-bar {
+.cam-green-hint {
   text-align: center;
   font-size: 10px;
-  color: #8b8b97;
+  color: #6ee7b7;
+  opacity: 0.88;
+  margin-top: -2px;
   margin-bottom: 8px;
   font-weight: 500;
 }
@@ -515,6 +621,7 @@ select:focus, input:focus {
   padding: 12px;
   margin-top: 12px;
   box-shadow: 0 10px 24px -16px rgba(0, 0, 0, 0.85);
+  touch-action: pan-y;
 }
 
 .element-header {
@@ -621,7 +728,7 @@ select:focus, input:focus {
 }
 .btn-close-card:active { transform: scale(0.92); }
 
-/* ==================== ALERTAS, BLOQUE DE INCIDENCIA Y RESOLUCIÓN DXF ==================== */
+/* ==================== ALERTAS, CAJA MAL ROTULADA, FUSIÓN E INCIDENCIA ==================== */
 .alert-incongruence {
   background: rgba(245, 158, 11, 0.11);
   border: 1px solid rgba(245, 158, 11, 0.4);
@@ -634,14 +741,24 @@ select:focus, input:focus {
   line-height: 1.4;
 }
 
-.dxf-resolve-box {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.48);
+.mal-rotulada-box {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.58);
   border-radius: 12px;
   padding: 9px 10px;
   margin-bottom: 9px;
   font-size: 11.5px;
-  color: #fde68a;
+  color: #fef3c7;
+}
+
+.cross-tab-box {
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  border-radius: 12px;
+  padding: 9px 10px;
+  margin-bottom: 9px;
+  font-size: 11.5px;
+  color: #e0f2fe;
 }
 
 .incidencia-card {
@@ -835,14 +952,20 @@ select:focus, input:focus {
 }
 .wheel-hint { text-align: center; font-size: 10px; color: #71717a; margin-top: 6px; }
 
-/* ==================== MINIATURAS ==================== */
-.thumbs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+/* ==================== MINIATURAS + NUEVA FRANJA SELECTORA PEGADA ==================== */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+  touch-action: pan-y;
+}
 .thumb-card {
   background: #15151d;
-  padding: 6px;
+  padding: 5px;
   border-radius: 13px;
   border: 1px solid rgba(255, 255, 255, 0.085);
   position: relative;
+  touch-action: pan-y;
 }
 .thumb-card.thumb-card-cloud {
   border-color: rgba(56, 189, 248, 0.25);
@@ -853,6 +976,12 @@ select:focus, input:focus {
   border-color: rgba(251, 191, 36, 0.85);
   box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4);
 }
+.thumb-media-wrap {
+  border-radius: 9px;
+  overflow: hidden;
+  background: #09090b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
 .thumb-card img {
   width: 100%;
   height: 112px;
@@ -861,7 +990,170 @@ select:focus, input:focus {
   cursor: zoom-in;
   display: block;
   background: #09090b;
+  touch-action: pan-y;
 }
+.thumb-media-wrap img {
+  border-radius: 0;
+}
+
+/* Franja selectora rectangular pegada al borde inferior de la miniatura (fuera de la imagen) */
+.vista-selector-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6.5px 9px;
+  background: #1a1a25;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s;
+  user-select: none;
+}
+.vista-selector-btn:hover { background: #222232; }
+.vista-selector-btn:active { background: rgba(56, 189, 248, 0.2); }
+.vista-selector-btn.cloud-strip {
+  justify-content: center;
+  color: #7dd3fc;
+  background: #141a28;
+  cursor: default;
+}
+.vista-selector-caret {
+  color: #7dd3fc;
+  font-size: 10px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+/* Dato informativo discreto de lectura dBm (sin alertas ni colores de error) */
+.dbm-info-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 6px;
+  background: #10121a;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  color: #a1a1aa;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* Botón directo repetir foto cuando el detector offline detecta borrosa */
+.btn-repetir-borrosa {
+  width: 100%;
+  margin-top: 5px;
+  padding: 5.5px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.btn-repetir-borrosa:active { transform: scale(0.96); }
+
+/* Menú flotante global de la franja selectora (position: fixed, nunca recortado) */
+.vista-float-menu {
+  position: fixed;
+  z-index: 9600;
+  min-width: 196px;
+  max-width: 245px;
+  background: #181822;
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  border-radius: 13px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.92);
+  padding: 4px;
+  overflow: hidden;
+}
+.vf-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 9px;
+}
+.vf-row + .vf-row {
+  margin-top: 2px;
+}
+.vf-main {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.vf-main:hover { background: rgba(56, 189, 248, 0.14); }
+.vf-main.is-current {
+  background: rgba(56, 189, 248, 0.18);
+  color: #e0f2fe;
+  font-weight: 700;
+}
+.vf-swap-tag {
+  font-size: 10px;
+  color: #a1a1aa;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.vf-opt-tag {
+  font-size: 9.5px;
+  color: #8b8b97;
+  font-weight: 500;
+}
+.vf-add-btn {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  margin-right: 3px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.vf-add-btn:active { transform: scale(0.94); }
+.vf-sep {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  margin: 5px 4px;
+}
+.vf-pot-btn {
+  width: 100%;
+  padding: 8.5px 9px;
+  border-radius: 8px;
+  border: none;
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.vf-pot-btn:hover { background: rgba(16, 185, 129, 0.22); }
 
 .prep-mini-badge {
   position: absolute;
@@ -897,8 +1189,9 @@ select:focus, input:focus {
   100% { background-position: -200% 0; }
 }
 
-.view-chips-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin-top: 6px; }
-.view-chips-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 6px; }
+/* Chips usados únicamente en el modal Renombrar / Mover de Drive */
+.view-chips-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 6px; }
+.view-chips-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 6px; }
 .v-chip {
   padding: 5.5px 2px;
   border-radius: 7px;
@@ -918,30 +1211,7 @@ select:focus, input:focus {
 }
 .v-chip:active { transform: scale(0.93); }
 
-.btn-potencia-mini {
-  width: 100%;
-  margin-top: 4px;
-  padding: 4.5px 6px;
-  border-radius: 7px;
-  font-size: 9.5px;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: #14141c;
-  color: #a1a1aa;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-}
-.btn-potencia-mini.active {
-  background: rgba(16, 185, 129, 0.16);
-  border-color: rgba(52, 211, 153, 0.6);
-  color: #a7f3d0;
-  font-weight: 700;
-}
-.btn-potencia-mini:active { transform: scale(0.96); }
-
+/* Pastilla superior izquierda (solo se pinta con estado útil) */
 .ocr-badge {
   position: absolute; top: 10px; left: 10px;
   background: rgba(9, 9, 11, 0.92);
@@ -951,10 +1221,14 @@ select:focus, input:focus {
   border: 1px solid rgba(56, 189, 248, 0.52);
   z-index: 5;
   font-family: 'JetBrains Mono', monospace;
+  max-width: calc(100% - 52px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ocr-badge.clickable { cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75); }
-.ocr-badge.err { color: #fca5a5; border-color: rgba(248, 113, 113, 0.55); cursor: pointer; }
-.ocr-badge.dxf-warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.8); background: rgba(120, 53, 15, 0.92); }
+.ocr-badge.err { color: #fca5a5; border-color: rgba(248, 113, 113, 0.65); background: rgba(69, 10, 10, 0.92); cursor: pointer; }
+.ocr-badge.warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.8); background: rgba(120, 53, 15, 0.92); }
 
 .cloud-badge {
   position: absolute; top: 10px; left: 10px;
@@ -965,16 +1239,6 @@ select:focus, input:focus {
   border-radius: 9999px;
   border: 1px solid rgba(56, 189, 248, 0.4);
   z-index: 5;
-  pointer-events: none;
-}
-
-.blur-badge {
-  position: absolute; top: 96px; left: 10px;
-  background: rgba(120, 53, 15, 0.92);
-  color: #fde68a;
-  font-size: 8.5px; font-weight: 700;
-  padding: 2px 6px; border-radius: 9999px;
-  border: 1px solid rgba(251, 191, 36, 0.55);
   pointer-events: none;
 }
 
@@ -990,7 +1254,7 @@ select:focus, input:focus {
   position: absolute; top: 37px; right: 9px;
   background: #181821; border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 12px; box-shadow: 0 16px 34px rgba(0, 0, 0, 0.9);
-  z-index: 320; width: 178px; overflow: hidden;
+  z-index: 320; width: 184px; overflow: hidden;
 }
 .dots-menu div {
   padding: 9px 11px; font-size: 11.5px; font-weight: 600;
@@ -1074,7 +1338,7 @@ select:focus, input:focus {
 }
 .small-btn:active { transform: scale(0.96); }
 
-/* ==================== PESTAÑA 3: MAPA (100% CONTENIDO, SIN ATRIBUCIÓN, POPUP COMPACTO) ==================== */
+/* ==================== PESTAÑA 3: MAPA (DISEÑO 3 PROGRESO CSS PURO + FICHA ULTRA-LIMPIA) ==================== */
 .map-fullscreen-wrap {
   position: relative;
   height: 100%;
@@ -1169,21 +1433,68 @@ select:focus, input:focus {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.7);
 }
 
-.ftth-marker-wrap { background: transparent !important; border: none !important; overflow: visible !important; }
+/* Marcadores Diseño 3: CSS puro con progreso proporcional en aro verde */
+.ftth-marker-wrap {
+  background: transparent !important;
+  border: none !important;
+  overflow: visible !important;
+}
 .ftth-marker-inner {
   position: relative;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.85);
   transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.ftth-marker-inner.shape-circle {
+  border-radius: 9999px;
+}
+.ftth-marker-inner.shape-square {
+  border-radius: 3px;
+}
+.ftth-marker-inner.prog-zero {
+  padding: 3.5px;
+  background: #f59e0b;
+}
+.ftth-marker-inner.prog-part {
+  padding: 3.5px;
+  background: conic-gradient(#22c55e var(--prog-deg, 90deg), #475569 0deg);
+}
+.ftth-marker-inner.prog-full {
+  padding: 0;
+  background: #16a34a;
+}
+.ftth-mk-core {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'JetBrains Mono', sans-serif;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1;
+}
+.ftth-marker-inner.shape-circle .ftth-mk-core { border-radius: 9999px; }
+.ftth-marker-inner.shape-square .ftth-mk-core { border-radius: 1px; }
+.ftth-marker-inner.prog-zero .ftth-mk-core,
+.ftth-marker-inner.prog-part .ftth-mk-core {
+  background: #1e293b;
+}
+.ftth-marker-inner.prog-full .ftth-mk-core {
+  background: transparent;
+  font-weight: 900;
 }
 .ftth-marker-inner.is-selected {
   transform: scale(1.22);
-  box-shadow: 0 0 0 3.5px #38bdf8, 0 0 18px rgba(56, 189, 248, 0.95) !important;
+  box-shadow: 0 0 0 3px #38bdf8, 0 0 18px rgba(56, 189, 248, 0.95) !important;
 }
 .ftth-marker-inner.is-searched {
   transform: scale(1.26);
-  box-shadow: 0 0 0 3.5px #ffffff, 0 0 20px rgba(56, 189, 248, 1) !important;
+  box-shadow: 0 0 0 3px #ffffff, 0 0 20px rgba(56, 189, 248, 1) !important;
 }
 .ftth-pulse-halo {
   position: absolute;
@@ -1194,7 +1505,7 @@ select:focus, input:focus {
   animation: ftthPulseRing 1.45s cubic-bezier(0.2, 0.6, 0.35, 1) infinite;
 }
 
-/* Ficha inferior ultra-compacta (1 línea cabecera + 1 fila fina de 3 botones) */
+/* Ficha inferior ultra-limpia (sin ✕, sin icono, sin metros; 1 línea o 2 líneas pegadas) */
 .map-popup-sheet {
   display: none;
   position: absolute;
@@ -1210,21 +1521,22 @@ select:focus, input:focus {
   padding: 9px 10px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.88);
 }
-.mp-head-row {
+.mp-head-clean {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 7px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 6px;
+  row-gap: 2px;
+  margin-bottom: 8px;
+  line-height: 1.25;
+  text-align: center;
 }
-.mp-head-line {
-  font-size: 12px;
-  color: #d4d4d8;
+.mp-grp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
 }
 .mp-head-code {
   font-family: 'JetBrains Mono', monospace;
@@ -1232,8 +1544,25 @@ select:focus, input:focus {
   font-size: 13px;
   color: #ffffff;
 }
-.mp-head-sep { color: #52525b; margin: 0 4px; }
-.mp-head-meta { font-size: 11px; color: #a1a1aa; font-weight: 600; }
+.mp-head-emp {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+.mp-head-pueblo {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d4d4d8;
+}
+.mp-head-sep {
+  color: #52525b;
+  font-size: 11px;
+}
+.mp-head-count {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
 .mp-close-btn {
   background: rgba(255, 255, 255, 0.08);
   border: none;
@@ -1421,6 +1750,7 @@ select:focus, input:focus {
 .ev-txt { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 800; }
 .ev-txt.ok { color: #34d399; }
 .ev-txt.miss { color: #52525b; }
+.ev-txt.opt { color: #7dd3fc; opacity: 0.8; }
 .excel-row-expanded { background: #0a0a0f; padding: 11px 13px 13px 13px; border-top: 1px dashed rgba(255, 255, 255, 0.09); }
 
 /* ==================== MODAL POTENCIA ==================== */
@@ -1510,7 +1840,7 @@ select:focus, input:focus {
   right: 14px;
   background: #18181f; border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 12px; box-shadow: 0 16px 36px rgba(0, 0, 0, 0.92);
-  z-index: 10048; width: 195px; overflow: hidden;
+  z-index: 10048; width: 205px; overflow: hidden;
 }
 .zoom-dots-menu div {
   padding: 11px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer;
@@ -1560,4 +1890,40 @@ select:focus, input:focus {
 }
 @media (min-width: 768px) {
   .toast-bar { bottom: 20px; }
+}
+
+/* ==================== ⚡ MODO LIGERO (SIN EFECTOS GPU CAROS) ==================== */
+body.lite-mode .app-nav,
+body.lite-mode .modal-overlay,
+body.lite-mode .map-popup-sheet,
+body.lite-mode .map-search-field input,
+body.lite-mode .map-layer-btn,
+body.lite-mode .map-zoom-hint {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.lite-mode .app-nav { background: #0c0c11; }
+body.lite-mode .modal-overlay { background: rgba(0, 0, 0, 0.92); }
+body.lite-mode .map-popup-sheet { background: #101016; }
+body.lite-mode .map-search-field input,
+body.lite-mode .map-layer-btn,
+body.lite-mode .map-zoom-hint { background: #101016; }
+
+body.lite-mode .anim-in-right,
+body.lite-mode .anim-out-left,
+body.lite-mode .anim-in-left,
+body.lite-mode .anim-out-right,
+body.lite-mode .list-anim-in,
+body.lite-mode .list-anim-back,
+body.lite-mode .ftth-pulse-halo,
+body.lite-mode .thumb-skeleton {
+  animation: none !important;
+}
+body.lite-mode .ftth-pulse-halo {
+  display: none !important;
+}
+body.lite-mode .box,
+body.lite-mode .element-card,
+body.lite-mode .modal-box {
+  box-shadow: none !important;
 }
