@@ -93,8 +93,8 @@ jobs:
                   applicationId "com.fibrapura.ftth"
                   minSdk 24
                   targetSdk 34
-                  versionCode 40 + buildNum
-                  versionName "4.8.${buildNum}"
+                  versionCode 100 + buildNum
+                  versionName "5.3.${buildNum}"
               }
 
               signingConfigs {
