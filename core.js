@@ -1,7 +1,8 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.1 — CORE.JS (COMPLETO)
-// Almacenamiento seguro iOS Safari (Uint8Array en IDB + base64 sin FileReader),
-// guardia anti-cierre fantasma en modales, Zoom carrusel focal y Atrás jerárquico
+// FTTH STUDIO PRO v5.3 — CORE.JS (COMPLETO)
+// Búfer GPS fino 5s (<=25m) + congelado pre-cámara + GPSHPositioningError EXIF,
+// ⚡ Modo ligero, borrosas <30ms, háptica diferenciada, almacenamiento seguro iOS,
+// Zoom carrusel focal y Atrás jerárquico (incl. menú selector de vista)
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -48,6 +49,7 @@ window.FTTH_STATE = {
   pinAdminTemp: "",
   scriptUrl: localStorage.getItem("ftth_script_url") || DEFAULT_EXEC_URL,
   tabActual: "caja",
+  liteMode: false,
   pueblosCatalogo: [...CATALOGO_PUEBLOS_BASE],
   diccionarioGps: { actualizado: null, porPueblo: {} },
   registrosDrivePorPueblo: {},
@@ -89,6 +91,45 @@ window.FTTH_STATE = {
   online: navigator.onLine
 };
 
+// ==================== ⚡ MODO LIGERO (AUTODETECCIÓN + INTERRUPTOR MANUAL) ====================
+function detectarDispositivoBasico() {
+  try {
+    const cores = Number(navigator.hardwareConcurrency || 0);
+    const ram = Number(navigator.deviceMemory || 0);
+    if (cores > 0 && cores <= 4) return true;
+    if (ram > 0 && ram <= 3) return true;
+  } catch (_) {}
+  return false;
+}
+
+function aplicarModoLigero(activo, persistir = false) {
+  const on = Boolean(activo);
+  FTTH_STATE.liteMode = on;
+  if (document.body) document.body.classList.toggle("lite-mode", on);
+  const chk = document.getElementById("toggleModoLigero");
+  if (chk) chk.checked = on;
+  if (persistir) {
+    localStorage.setItem("ftth_lite_mode", on ? "1" : "0");
+  }
+}
+
+function inicializarModoLigero() {
+  const saved = localStorage.getItem("ftth_lite_mode");
+  if (saved === "1" || saved === "0") {
+    aplicarModoLigero(saved === "1", false);
+  } else {
+    aplicarModoLigero(detectarDispositivoBasico(), false);
+  }
+}
+
+function toggleModoLigeroUsuario(checked) {
+  aplicarModoLigero(Boolean(checked), true);
+  if (typeof refrescarMarcadoresMapa === "function" && FTTH_STATE.tabActual === "mapa") {
+    refrescarMarcadoresMapa();
+  }
+  mostrarToast(checked ? "⚡ Modo ligero activado" : "Modo visual completo activado", 2000);
+}
+
 // ==================== UTILIDADES GENERALES Y MODALES SEGUROS ====================
 function normTexto(str) {
   return String(str || "")
@@ -122,7 +163,7 @@ function etiquetaEmplazamiento(emp) {
   const k = String(emp || "").trim().toUpperCase();
   if (k === "A") return "Arqueta";
   if (k === "F") return "Fachada";
-  if (k === "R") return "Registro (ICT)";
+  if (k === "R") return "Registro";
   if (k === "P") return "Poste";
   if (k === "G") return "Garaje";
   if (k === "T") return "Tejado";
@@ -161,8 +202,13 @@ function mostrarToast(msg, ms = 2600) {
   _toastTimer = setTimeout(() => { el.style.display = "none"; }, ms);
 }
 
-function vibrarCorto(ms = 28) {
+// Háptica diferenciada: toque limpio corto vs doble pulso corto para alertas
+function vibrarCorto(ms = 24) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
+}
+
+function vibrarAlerta() {
+  try { if (navigator.vibrate) navigator.vibrate([38, 65, 38]); } catch (_) {}
 }
 
 // ==================== CONVERSIÓN BINARIA / BASE64 (SIN FILEREADER EN iOS) ====================
@@ -742,8 +788,10 @@ function abrirGateAjustes() {
   FTTH_STATE.pinAdminTemp = "";
   const inp = document.getElementById("pinAdminInput");
   const errEl = document.getElementById("pinAdminErrorMsg");
+  const chk = document.getElementById("toggleModoLigero");
   if (inp) inp.value = "";
   if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+  if (chk) chk.checked = Boolean(FTTH_STATE.liteMode);
   abrirModalResetScroll("pinAdminModal");
 }
 
@@ -810,7 +858,7 @@ async function forzarRecargaPWA() {
   window.location.reload(true);
 }
 
-// ==================== EXIF (RESPALDO BINARIO 256 KB GPS + FECHA) Y COMPRESIÓN SEGURA iOS ====================
+// ==================== EXIF (GPS + GPSHPositioningError + FECHA) Y BORROSAS <30 ms ====================
 function parsearFechaExifAscii(str) {
   const m = String(str || "").trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if (!m) return null;
@@ -855,6 +903,15 @@ async function leerExifJpegFallback(file) {
             out += String.fromCharCode(ch);
           }
           return out;
+        };
+
+        const leerRacional1 = (off) => {
+          if (off < 0 || off + 8 > view.byteLength) return null;
+          const num = view.getUint32(off, little);
+          const den = view.getUint32(off + 4, little);
+          if (!den) return null;
+          const v = num / den;
+          return isFinite(v) && v > 0 ? v : null;
         };
 
         const leerRacionales3 = (off) => {
@@ -906,7 +963,7 @@ async function leerExifJpegFallback(file) {
           }
         }
 
-        let lat = null, lng = null;
+        let lat = null, lng = null, gpsAcc = null;
         if (gpsIfdOffset && gpsIfdOffset + 2 <= view.byteLength) {
           const gpsEntries = view.getUint16(gpsIfdOffset, little);
           let latRef = "N", lngRef = "E", latArr = null, lngArr = null;
@@ -918,6 +975,9 @@ async function leerExifJpegFallback(file) {
             else if (tag === 2) latArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
             else if (tag === 3) lngRef = String.fromCharCode(view.getUint8(ent + 8)).toUpperCase();
             else if (tag === 4) lngArr = leerRacionales3(tiffStart + view.getUint32(ent + 8, little));
+            else if (tag === 0x001F) {
+              gpsAcc = leerRacional1(tiffStart + view.getUint32(ent + 8, little));
+            }
           }
           if (latArr && lngArr) {
             let la = latArr[0] + latArr[1] / 60 + latArr[2] / 3600;
@@ -931,8 +991,8 @@ async function leerExifJpegFallback(file) {
           }
         }
 
-        if (lat !== null || dateMs !== null) {
-          return { lat, lng, dateMs };
+        if (lat !== null || dateMs !== null || gpsAcc !== null) {
+          return { lat, lng, gpsAcc, dateMs };
         }
       }
 
@@ -943,7 +1003,7 @@ async function leerExifJpegFallback(file) {
 }
 
 async function leerExifFoto(file) {
-  let lat = null, lng = null, dateMs = null, hasCameraMeta = false, hasExifDate = false;
+  let lat = null, lng = null, gpsAcc = null, dateMs = null, hasCameraMeta = false, hasExifDate = false;
   try {
     if (window.exifr) {
       const meta = await window.exifr.parse(file, { gps: true, tiff: true, exif: true });
@@ -953,6 +1013,10 @@ async function leerExifFoto(file) {
             lat = meta.latitude;
             lng = meta.longitude;
           }
+        }
+        const rawErr = meta.GPSHPositioningError;
+        if (typeof rawErr === "number" && isFinite(rawErr) && rawErr > 0) {
+          gpsAcc = Number(rawErr.toFixed(1));
         }
         const dt = meta.DateTimeOriginal || meta.CreateDate || meta.ModifyDate;
         if (dt instanceof Date && !isNaN(dt.getTime())) {
@@ -966,12 +1030,15 @@ async function leerExifFoto(file) {
     }
   } catch (_) {}
 
-  if (lat === null || lng === null || !hasExifDate) {
+  if (lat === null || lng === null || !hasExifDate || gpsAcc === null) {
     const fb = await leerExifJpegFallback(file);
     if (fb) {
       if (lat === null && fb.lat !== null && fb.lng !== null) {
         lat = fb.lat;
         lng = fb.lng;
+      }
+      if (gpsAcc === null && typeof fb.gpsAcc === "number" && isFinite(fb.gpsAcc) && fb.gpsAcc > 0) {
+        gpsAcc = Number(fb.gpsAcc.toFixed(1));
       }
       if (!hasExifDate && fb.dateMs) {
         dateMs = fb.dateMs;
@@ -982,14 +1049,15 @@ async function leerExifFoto(file) {
 
   if (!dateMs) dateMs = file.lastModified || Date.now();
 
-  return { lat, lng, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "", fileSize: file.size || 0 };
+  return { lat, lng, gpsAcc, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "", fileSize: file.size || 0 };
 }
 
+// Detector offline de borrosas (<30 ms, 96x96 Laplaciano) + huella dHash en la misma pasada
 function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
   let blurScore = 999;
   let dHash = "";
   try {
-    const size = 128;
+    const size = 96;
     const c = document.createElement("canvas");
     c.width = size;
     c.height = size;
@@ -1002,8 +1070,9 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
     }
     let sum = 0, sumSq = 0, n = 0;
     for (let y = 1; y < size - 1; y++) {
+      const row = y * size;
       for (let x = 1; x < size - 1; x++) {
-        const idx = y * size + x;
+        const idx = row + x;
         const lap = (4 * gray[idx]) - gray[idx - 1] - gray[idx + 1] - gray[idx - size] - gray[idx + size];
         sum += lap;
         sumSq += lap * lap;
@@ -1017,7 +1086,7 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
     hc.width = 9;
     hc.height = 8;
     const hctx = hc.getContext("2d", { willReadFrequently: true });
-    hctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, 9, 8);
+    hctx.drawImage(c, 0, 0, size, size, 0, 0, 9, 8);
     const hdata = hctx.getImageData(0, 0, 9, 8).data;
     let nibble = 0, bitPos = 0;
     const hexChars = [];
@@ -1102,7 +1171,7 @@ async function comprimirImagenDoble(fileOrBlob) {
     ctxO.drawImage(cDrive, 0, 0, wO, hO);
     const ocrBase64 = cOcr.toDataURL("image/jpeg", 0.68).split(",")[1] || "";
 
-    // Extracción JPEG 100% fiable en iOS Safari (sin depender de canvas.toBlob)
+    // Extracción JPEG 100 % fiable en iOS Safari (sin depender de canvas.toBlob)
     const driveDataUrl = cDrive.toDataURL("image/jpeg", 0.72);
     const driveB64 = driveDataUrl.split(",")[1] || "";
     const bytes = base64ToBytes(driveB64);
@@ -1142,7 +1211,7 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
   }
 }
 
-// ==================== GPS EN VIVO CON PAUSA EN SEGUNDO PLANO Y REACTIVACIÓN RÁPIDA ====================
+// ==================== GPS DE ALTA PRECISIÓN GLOBAL (BÚFER 5s <=25m + CONGELADO PRE-CÁMARA) ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -1158,42 +1227,107 @@ function formatearDistanciaHumana(metros) {
   return `${Math.round(metros)} m`;
 }
 
+const GPS_BUFFER_WINDOW_MS = 5000;
+const GPS_FINE_MAX_ACC_M = 25;
+
 let _gpsWatchId = null;
 let _gpsRetryTimer = null;
 let _gpsPermisoDenegado = false;
+let _gpsForzadoCamaraHasta = 0;
+let _gpsBuffer = [];
+let _gpsCongeladoCamara = null;
 
-function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
-  const acc = Math.round(pos.coords.accuracy || 0);
-  const ahora = Date.now();
-  const prev = FTTH_STATE.gpsLive;
-
-  if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 20000 && acc > Math.max(80, prev.acc * 2)) {
-    return;
-  }
-
-  FTTH_STATE.gpsLive = {
-    lat: pos.coords.latitude,
-    lng: pos.coords.longitude,
-    acc: acc,
-    ts: ahora,
-    ok: true,
-    highAcc: esAltaPrecision || acc <= 40
-  };
-
-  const dot = document.getElementById("gpsLiveDot");
-  const txt = document.getElementById("gpsLiveText");
-  if (dot) dot.style.backgroundColor = acc <= 35 ? "#34d399" : "#fbbf24";
-  if (txt) txt.textContent = acc >= 1000 ? `±${(acc / 1000).toFixed(1)} km` : `±${acc} m`;
-  if (typeof window.onGpsActualizado === "function") window.onGpsActualizado(FTTH_STATE.gpsLive);
+function purgarBufferGps(ahora = Date.now(), ventanaMs = GPS_BUFFER_WINDOW_MS) {
+  _gpsBuffer = _gpsBuffer.filter(r => (ahora - r.ts) <= ventanaMs);
 }
 
-function pedirLecturaRapidaRedGps() {
-  if (!navigator.geolocation || _gpsPermisoDenegado) return;
-  navigator.geolocation.getCurrentPosition(
-    pos => aplicarPosicionGpsVivo(pos, false),
-    () => {},
-    { enableHighAccuracy: false, maximumAge: 60000, timeout: 6500 }
-  );
+function obtenerMejorGpsFino(ventanaMs = GPS_BUFFER_WINDOW_MS) {
+  const ahora = Date.now();
+  const validas = _gpsBuffer.filter(r => (ahora - r.ts) <= ventanaMs && r.acc > 0 && r.acc <= GPS_FINE_MAX_ACC_M);
+  if (!validas.length) return null;
+
+  let mejor = validas[0];
+  for (let i = 1; i < validas.length; i++) {
+    if (validas[i].acc < mejor.acc || (validas[i].acc === mejor.acc && validas[i].ts > mejor.ts)) {
+      mejor = validas[i];
+    }
+  }
+
+  // Media ponderada (1/acc^2) solo con lecturas coherentes (<= 25 m de la mejor lectura)
+  let sumW = 0, sumLat = 0, sumLng = 0;
+  for (let i = 0; i < validas.length; i++) {
+    const r = validas[i];
+    if (distanciaMetros(mejor.lat, mejor.lng, r.lat, r.lng) <= 25) {
+      const w = 1 / Math.max(1, r.acc * r.acc);
+      sumW += w;
+      sumLat += r.lat * w;
+      sumLng += r.lng * w;
+    }
+  }
+
+  if (sumW > 0) {
+    return {
+      lat: sumLat / sumW,
+      lng: sumLng / sumW,
+      acc: mejor.acc,
+      ts: mejor.ts
+    };
+  }
+  return { lat: mejor.lat, lng: mejor.lng, acc: mejor.acc, ts: mejor.ts };
+}
+
+function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
+  if (!pos || !pos.coords) return;
+  const lat = pos.coords.latitude;
+  const lng = pos.coords.longitude;
+  const accRaw = Number(pos.coords.accuracy || 0);
+  if (!isFinite(lat) || !isFinite(lng) || accRaw <= 0) return;
+
+  const acc = Number(accRaw.toFixed(1));
+  const ahora = Date.now();
+
+  if (acc <= GPS_FINE_MAX_ACC_M) {
+    _gpsBuffer.push({ lat, lng, acc, ts: ahora });
+    purgarBufferGps(ahora, GPS_BUFFER_WINDOW_MS);
+  } else {
+    purgarBufferGps(ahora, GPS_BUFFER_WINDOW_MS);
+  }
+
+  const fino = obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS);
+  const prev = FTTH_STATE.gpsLive;
+
+  if (fino) {
+    FTTH_STATE.gpsLive = {
+      lat: fino.lat,
+      lng: fino.lng,
+      acc: fino.acc,
+      ts: ahora,
+      ok: true,
+      highAcc: true
+    };
+  } else {
+    if (!esAltaPrecision && prev.ok && prev.highAcc && (ahora - prev.ts) < 15000 && acc > Math.max(60, prev.acc * 2)) {
+      return;
+    }
+    FTTH_STATE.gpsLive = {
+      lat,
+      lng,
+      acc,
+      ts: ahora,
+      ok: true,
+      highAcc: esAltaPrecision || acc <= 35
+    };
+  }
+
+  if (typeof window.onGpsActualizado === "function") {
+    window.onGpsActualizado(FTTH_STATE.gpsLive);
+  }
+}
+
+function debeMantenerGpsAltaPrecision() {
+  if (document.hidden || _gpsPermisoDenegado) return false;
+  if (Date.now() < _gpsForzadoCamaraHasta) return true;
+  return FTTH_STATE.tabActual === "caja" || FTTH_STATE.tabActual === "mapa";
 }
 
 function pausarGpsVivo() {
@@ -1207,54 +1341,121 @@ function pausarGpsVivo() {
 
 function iniciarWatchAltaPrecisionGps() {
   if (!navigator.geolocation || _gpsPermisoDenegado || document.hidden) return;
-  pausarGpsVivo();
+  if (_gpsWatchId !== null) return;
 
   _gpsWatchId = navigator.geolocation.watchPosition(
     pos => aplicarPosicionGpsVivo(pos, true),
     err => {
       if (err && err.code === 1) {
         _gpsPermisoDenegado = true;
-        const dot = document.getElementById("gpsLiveDot");
-        const txt = document.getElementById("gpsLiveText");
-        if (dot) dot.style.backgroundColor = "#f87171";
-        if (txt) txt.textContent = "Sin GPS";
+        pausarGpsVivo();
         return;
-      }
-      pedirLecturaRapidaRedGps();
-      if (!FTTH_STATE.gpsLive.ok) {
-        const dot = document.getElementById("gpsLiveDot");
-        const txt = document.getElementById("gpsLiveText");
-        if (dot) dot.style.backgroundColor = "#fbbf24";
-        if (txt) txt.textContent = "Sin GPS";
       }
       clearTimeout(_gpsRetryTimer);
       _gpsRetryTimer = setTimeout(() => {
-        if (!document.hidden && !_gpsPermisoDenegado) iniciarWatchAltaPrecisionGps();
-      }, 10000);
+        pausarGpsVivo();
+        if (debeMantenerGpsAltaPrecision()) iniciarWatchAltaPrecisionGps();
+      }, 8000);
     },
-    { enableHighAccuracy: true, maximumAge: 6000, timeout: 14000 }
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 14000 }
   );
 }
 
-function iniciarGpsVivo() {
-  if (!navigator.geolocation) {
-    const dot = document.getElementById("gpsLiveDot");
-    const txt = document.getElementById("gpsLiveText");
-    if (dot) dot.style.backgroundColor = "#f87171";
-    if (txt) txt.textContent = "Sin GPS";
-    return;
+function activarGpsAltaPrecision(duracionExtraMs = 0) {
+  if (duracionExtraMs > 0) {
+    _gpsForzadoCamaraHasta = Math.max(_gpsForzadoCamaraHasta, Date.now() + duracionExtraMs);
   }
-  _gpsPermisoDenegado = false;
-  pedirLecturaRapidaRedGps();
+  if (!navigator.geolocation || _gpsPermisoDenegado || document.hidden) return;
   iniciarWatchAltaPrecisionGps();
+}
+
+function actualizarEstadoGpsSegunContexto() {
+  if (debeMantenerGpsAltaPrecision()) {
+    iniciarWatchAltaPrecisionGps();
+  } else {
+    pausarGpsVivo();
+  }
+}
+
+function iniciarGpsVivo() {
+  if (!navigator.geolocation) return;
+  _gpsPermisoDenegado = false;
+  actualizarEstadoGpsSegunContexto();
+}
+
+// Congela la mejor lectura fina justo ANTES de disparar la cámara nativa (antes de document.hidden)
+function congelarGpsAntesDeCamara() {
+  activarGpsAltaPrecision(25000);
+  const fino = obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS);
+  if (fino) {
+    _gpsCongeladoCamara = { lat: fino.lat, lng: fino.lng, acc: fino.acc, ts: Date.now(), fino: true };
+    return _gpsCongeladoCamara;
+  }
+  const live = FTTH_STATE.gpsLive;
+  if (live && live.ok && (Date.now() - live.ts) <= 12000 && live.acc !== null && live.acc <= 35) {
+    _gpsCongeladoCamara = { lat: live.lat, lng: live.lng, acc: live.acc, ts: Date.now(), fino: live.acc <= GPS_FINE_MAX_ACC_M };
+    return _gpsCongeladoCamara;
+  }
+  _gpsCongeladoCamara = null;
+  return null;
+}
+
+function consumirGpsCongeladoCamara(maxAgeMs = 120000) {
+  const snap = _gpsCongeladoCamara;
+  _gpsCongeladoCamara = null;
+  if (!snap) return null;
+  if ((Date.now() - snap.ts) > maxAgeMs) return null;
+  return snap;
+}
+
+function pedirLecturaGpsRapidaTrasCamara(timeoutMs = 3800) {
+  return new Promise(resolve => {
+    const finoYa = obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS);
+    if (finoYa) {
+      resolve(finoYa);
+      return;
+    }
+    if (!navigator.geolocation || _gpsPermisoDenegado) {
+      resolve(null);
+      return;
+    }
+    let resuelto = false;
+    const timer = setTimeout(() => {
+      if (!resuelto) {
+        resuelto = true;
+        resolve(obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS));
+      }
+    }, timeoutMs);
+
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        if (resuelto) return;
+        resuelto = true;
+        clearTimeout(timer);
+        aplicarPosicionGpsVivo(pos, true);
+        const acc = Number(pos.coords.accuracy || 999);
+        if (acc <= 35) {
+          resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Number(acc.toFixed(1)), ts: Date.now() });
+        } else {
+          resolve(obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS));
+        }
+      },
+      () => {
+        if (resuelto) return;
+        resuelto = true;
+        clearTimeout(timer);
+        resolve(obtenerMejorGpsFino(GPS_BUFFER_WINDOW_MS));
+      },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: timeoutMs }
+    );
+  });
 }
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     pausarGpsVivo();
-  } else if (navigator.geolocation && !_gpsPermisoDenegado) {
-    pedirLecturaRapidaRedGps();
-    iniciarWatchAltaPrecisionGps();
+  } else {
+    actualizarEstadoGpsSegunContexto();
   }
 });
 
@@ -1375,6 +1576,16 @@ function cerrarFlotantes(exceptMenuId) {
     if (m.id !== exceptMenuId) m.style.display = "none";
   });
   document.querySelectorAll(".dots-menu").forEach(m => { m.style.display = "none"; });
+
+  if (exceptMenuId !== "vistaSelectorFloatMenu") {
+    if (typeof window.cerrarMenuSelectorVista === "function") {
+      window.cerrarMenuSelectorVista();
+    } else {
+      const vm = document.getElementById("vistaSelectorFloatMenu");
+      if (vm) vm.style.display = "none";
+    }
+  }
+
   if (typeof window.onCerrarRuletasCabecera === "function") {
     window.onCerrarRuletasCabecera();
   }
@@ -1385,7 +1596,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   if (t && typeof t.closest === "function") {
     if (t.closest(".zoom-dots-btn, .zoom-dots-menu")) return;
-    if (t.closest(".wheel-drawer, .custom-dd-menu, .dots-menu, .element-title-btn, .pueblo-pill, .dots-btn")) {
+    if (t.closest(".wheel-drawer, .custom-dd-menu, .dots-menu, .vista-float-menu, .vista-selector-btn, .element-title-btn, .pueblo-pill, .dots-btn")) {
       return;
     }
   }
@@ -1440,7 +1651,7 @@ function aplicarTransformZoom(animado = false) {
   z.scale = Math.max(1, Math.min(5, z.scale));
   clampZoomPan();
 
-  if (animado) {
+  if (animado && !FTTH_STATE.liteMode) {
     img.classList.add("is-zoom-smooth");
     setTimeout(() => img.classList.remove("is-zoom-smooth"), 200);
   } else {
@@ -1485,7 +1696,7 @@ function resetZoomView(animado = false) {
 function setZoomTrackOffset(px, snapping = false) {
   const track = document.getElementById("zoomTrack");
   if (!track) return;
-  if (snapping) track.classList.add("is-snapping");
+  if (snapping && !FTTH_STATE.liteMode) track.classList.add("is-snapping");
   else track.classList.remove("is-snapping");
   track.style.transform = `translate3d(${px}px, 0, 0)`;
 }
@@ -1844,9 +2055,15 @@ function renderZoomActual() {
 function navegarZoom(dir) {
   const z = FTTH_STATE.zoom;
   if (z.lista.length <= 1 || z.snapping) return;
-  z.snapping = true;
   cerrarMenuZoom();
 
+  if (FTTH_STATE.liteMode) {
+    z.idx = (z.idx + dir + z.lista.length) % z.lista.length;
+    renderZoomActual();
+    return;
+  }
+
+  z.snapping = true;
   const vw = window.innerWidth || 360;
   setZoomTrackOffset(dir > 0 ? -vw : vw, true);
 
@@ -1923,6 +2140,13 @@ window.handleAndroidBack = function (desdePopstate) {
     return "HANDLED";
   }
 
+  const vistaFloat = document.getElementById("vistaSelectorFloatMenu");
+  if (vistaFloat && vistaFloat.style.display === "block") {
+    if (typeof window.cerrarMenuSelectorVista === "function") window.cerrarMenuSelectorVista();
+    else vistaFloat.style.display = "none";
+    return "HANDLED";
+  }
+
   const dotsAbiertos = Array.from(document.querySelectorAll(".dots-menu")).filter(m => m.style.display === "block");
   if (dotsAbiertos.length > 0) {
     dotsAbiertos.forEach(m => { m.style.display = "none"; });
@@ -1957,7 +2181,7 @@ window.handleAndroidBack = function (desdePopstate) {
   }
 
   const mp = document.getElementById("mapaPopupElemento");
-  if (mp && mp.style.display === "block") {
+  if (FTTH_STATE.tabActual === "mapa" && mp && mp.style.display === "block") {
     if (typeof cerrarPopupMapa === "function") cerrarPopupMapa();
     else mp.style.display = "none";
     return "HANDLED";
