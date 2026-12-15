@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.2" />
+  <link rel="stylesheet" href="./styles.css?v=5.3" />
 </head>
 <body>
 
@@ -51,7 +51,7 @@
     </div>
   </div>
 
-  <!-- 1. AJUSTES (ZONA ABIERTA CON 📋 LISTADO + PUERTA DESARROLLADOR) -->
+  <!-- 1. AJUSTES (ZONA ABIERTA CON 📋 LISTADO + ⚡ MODO LIGERO + PUERTA DESARROLLADOR) -->
   <div id="pinAdminModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'pinAdminModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="text-[15px] font-extrabold text-zinc-100 mb-3">⚙️ Ajustes</div>
@@ -59,6 +59,17 @@
       <button type="button" class="btn-gal-compact !py-2.5 !mb-2.5" onclick="abrirListadoDesdeAjustes()">
         📋 Listado
       </button>
+
+      <label class="lite-switch-row mb-2.5" for="toggleModoLigero">
+        <div class="text-left min-w-0">
+          <div class="text-[12.5px] font-bold text-zinc-100">⚡ Modo ligero</div>
+          <div class="text-[10.5px] text-zinc-400 leading-tight">Sin desenfoques ni animaciones pesadas</div>
+        </div>
+        <span class="lite-switch">
+          <input type="checkbox" id="toggleModoLigero" onchange="toggleModoLigeroUsuario(this.checked)" />
+          <span class="lite-switch-slider"></span>
+        </span>
+      </label>
 
       <div class="grid grid-cols-2 gap-2 mb-4">
         <button type="button" class="small-btn justify-center !py-2" onclick="forzarRecargaPWA()">🔄 Actualizar app</button>
@@ -139,7 +150,7 @@
     <div id="zoomCaption" class="zoom-caption" style="display:none;"></div>
   </div>
 
-  <!-- 5. VACIAR CAJA / LOTES -->
+  <!-- 5. VACIAR UNA CAJA / VARIAS CAJAS -->
   <div id="confirmarRestaurarModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'confirmarRestaurarModal')">
     <div class="modal-box text-center" onclick="event.stopPropagation()">
       <div class="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/35 flex items-center justify-center mx-auto mb-2.5 text-red-400 text-base">↺</div>
@@ -261,9 +272,12 @@
     </div>
   </div>
 
-  <!-- INPUTS OCULTOS GLOBALES -->
+  <!-- MENÚ FLOTANTE GLOBAL PARA FRANJA SELECTORA DE VISTAS (position: fixed, NUNCA RECORTADO) -->
+  <div id="vistaSelectorFloatMenu" class="vista-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
+
+  <!-- INPUTS OCULTOS GLOBALES (vistaFileInput CON multiple PARA LONG-PRESS MÚLTIPLE EN WEB + APK) -->
   <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="archivosSeleccionados(event, 'CAMARA')" />
-  <input type="file" id="vistaFileInput" accept="image/*" style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
+  <input type="file" id="vistaFileInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
   <input type="file" id="cardGalMultiInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'CARD_MULTI')" />
   <input type="file" id="paqueteInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'PAQUETE')" />
 
@@ -315,45 +329,49 @@
     <!-- ESCENARIO DE VISTAS CON SCROLL PROPIO Y EMPUJE SIMULTÁNEO -->
     <main id="tabStage" class="tab-stage">
 
-      <!-- PESTAÑA 1: CAJA -->
+      <!-- PESTAÑA 1: UNA CAJA -->
       <section id="vistaCaja" class="tab-pane is-active">
         <div class="tab-pane-inner">
           <div class="box">
-            <div class="flex justify-between items-center mb-2 px-0.5 min-h-[16px]">
-              <span id="gpsLivePill" class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-400 font-mono">
-                <span id="gpsLiveDot" class="w-2 h-2 rounded-full bg-zinc-500 inline-block"></span>
-                <span id="gpsLiveText">Sin GPS</span>
-              </span>
-              <span id="ocrStatusHintCaja" class="text-[10.5px] font-mono text-sky-400"></span>
-            </div>
+            <div class="cam-hint-bar-top">Un toque abre Cámara · Mantén pulsado abre galería</div>
+            <div id="ocrStatusHintCaja" class="ocr-hint-inline" style="display:none;"></div>
 
             <div id="cam4GridCaja" class="cam-4-grid">
               <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Abierta" oncontextmenu="return false">
                 <span class="hold-progress"></span>
                 <span class="cam-icon">📷</span>
-                <span>Abierta</span>
+                <span class="cam-lbl">Abierta</span>
               </button>
               <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Cerrada" oncontextmenu="return false">
                 <span class="hold-progress"></span>
                 <span class="cam-icon">📷</span>
-                <span>Cerrada</span>
+                <span class="cam-lbl">Cerrada</span>
               </button>
               <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Potencia" oncontextmenu="return false">
                 <span class="hold-progress"></span>
                 <span class="cam-icon">📷</span>
-                <span>Potencia</span>
+                <span class="cam-lbl">Potencia</span>
               </button>
               <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Panorámica" oncontextmenu="return false">
                 <span class="hold-progress"></span>
                 <span class="cam-icon">📷</span>
-                <span>Panorámica</span>
+                <span class="cam-lbl">Panorámica</span>
               </button>
             </div>
-            <div class="cam-hint-bar">Un toque abre Cámara · Mantén pulsado abre galería</div>
+
+            <div id="camGreenHint" class="cam-green-hint" style="display:none;">Toca una vista en verde para añadir otra foto</div>
 
             <button type="button" class="btn-gal-compact" onclick="abrirGaleriaEnCajaActual()">
               🖼️ Añadir desde galería
             </button>
+
+            <div id="bannerAlejadoCaja" class="away-warn-banner" style="display:none;">
+              <div id="textoAlejadoCaja" class="text-[11.5px] font-semibold text-amber-200 leading-snug"></div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" class="small-btn !bg-emerald-600 !border-none !text-white !py-1 !px-2.5 !text-[11px]" onclick="abrirConfirmacionSubida('caja')">☁️ Subir</button>
+                <button type="button" class="mp-close-btn" onclick="descartarAvisoAlejadoCaja()" title="Cerrar">✕</button>
+              </div>
+            </div>
 
             <div id="contenedorCaja"></div>
 
@@ -364,16 +382,14 @@
         </div>
       </section>
 
-      <!-- PESTAÑA 2: LOTES -->
+      <!-- PESTAÑA 2: VARIAS CAJAS -->
       <section id="vistaLotes" class="tab-pane">
         <div class="tab-pane-inner">
           <div class="box">
-            <div class="flex justify-end items-center min-h-[4px]">
-              <span id="ocrStatusHintLotes" class="text-[10.5px] font-mono text-sky-400 mb-1.5" style="display:none;"></span>
-            </div>
+            <div id="ocrStatusHintLotes" class="ocr-hint-inline" style="display:none;"></div>
 
             <button type="button" class="btn-gal-wide" onclick="abrirPaqueteFotos()">
-              🖼️ Seleccionar varias fotos
+              🖼️ Añadir fotos (1 o varias cajas)
             </button>
 
             <div id="bannerPuebloEnBloque" style="display:none;" class="mt-2.5 bg-amber-500/10 border border-amber-500/40 rounded-xl px-3 py-2 flex justify-between items-center gap-2 relative">
@@ -389,7 +405,7 @@
             <div id="contenedorLotes"></div>
 
             <button id="btnSubirLotes" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida('lotes')">
-              ☁️ Subir lote
+              ☁️ Subir cajas
             </button>
           </div>
         </div>
@@ -414,10 +430,7 @@
           <div id="mapaZoomHint" class="map-zoom-hint">Acerca el mapa para ver CTOs</div>
 
           <div id="mapaPopupElemento" class="map-popup-sheet" onclick="event.stopPropagation()">
-            <div class="mp-head-row">
-              <div id="mpHeaderLine" class="mp-head-line"></div>
-              <button type="button" class="mp-close-btn" onclick="cerrarPopupMapa()" title="Cerrar">✕</button>
-            </div>
+            <div id="mpHeaderLine" class="mp-head-clean"></div>
             <div class="mp-actions-row">
               <a id="mpBtnMaps" href="#" target="_blank" class="mp-act-btn">📍 Ubicación</a>
               <button type="button" id="mpBtnFotos" class="mp-act-btn">🖼️ Ver fotos</button>
@@ -461,11 +474,11 @@
     <nav id="appNavBar" class="app-nav" aria-label="Navegación principal">
       <button type="button" class="nav-item active" id="tabCaja" onclick="cambiarTab('caja')">
         <span class="nav-ico">📷</span>
-        <span class="nav-lbl">Caja</span>
+        <span class="nav-lbl">Una caja</span>
       </button>
       <button type="button" class="nav-item" id="tabLotes" onclick="cambiarTab('lotes')">
         <span class="nav-ico">🗂️</span>
-        <span class="nav-lbl">Lotes</span>
+        <span class="nav-lbl">Varias cajas</span>
         <span id="badgeLotesCount" class="tab-badge" style="display:none;">0</span>
       </button>
       <button type="button" class="nav-item" id="tabMapa" onclick="cambiarTab('mapa')">
@@ -478,9 +491,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.2"></script>
-  <script src="./ruleta.js?v=5.2"></script>
-  <script src="./mapa-dxf.js?v=5.2"></script>
-  <script src="./app.js?v=5.2"></script>
+  <script src="./core.js?v=5.3"></script>
+  <script src="./ruleta.js?v=5.3"></script>
+  <script src="./mapa-dxf.js?v=5.3"></script>
+  <script src="./app.js?v=5.3"></script>
 </body>
 </html>
