@@ -36,7 +36,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.3" />
+  <link rel="stylesheet" href="./styles.css?v=5.4" />
 </head>
 <body>
 
@@ -51,35 +51,92 @@
     </div>
   </div>
 
-  <!-- 1. AJUSTES (ZONA ABIERTA CON 📋 LISTADO + ⚡ MODO LIGERO + PUERTA DESARROLLADOR) -->
+  <!-- 1. AJUSTES REDISEÑADO POR SECCIONES (OPERACIÓN · RENDIMIENTO · DESARROLLADOR · SESIÓN) -->
   <div id="pinAdminModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'pinAdminModal')">
-    <div class="modal-box text-center" onclick="event.stopPropagation()">
-      <div class="text-[15px] font-extrabold text-zinc-100 mb-3">⚙️ Ajustes</div>
-
-      <button type="button" class="btn-gal-compact !py-2.5 !mb-2.5" onclick="abrirListadoDesdeAjustes()">
-        📋 Listado
-      </button>
-
-      <label class="lite-switch-row mb-2.5" for="toggleModoLigero">
-        <div class="text-left min-w-0">
-          <div class="text-[12.5px] font-bold text-zinc-100">⚡ Modo ligero</div>
-          <div class="text-[10.5px] text-zinc-400 leading-tight">Sin desenfoques ni animaciones pesadas</div>
-        </div>
-        <span class="lite-switch">
-          <input type="checkbox" id="toggleModoLigero" onchange="toggleModoLigeroUsuario(this.checked)" />
-          <span class="lite-switch-slider"></span>
-        </span>
-      </label>
-
-      <div class="grid grid-cols-2 gap-2 mb-4">
-        <button type="button" class="small-btn justify-center !py-2" onclick="forzarRecargaPWA()">🔄 Actualizar app</button>
-        <button type="button" class="small-btn justify-center !py-2 !text-red-300 !border-red-500/30" onclick="cerrarSesionPin()">🔒 Cerrar sesión</button>
+    <div class="modal-box settings-modal-box" onclick="event.stopPropagation()">
+      <div class="settings-modal-head">
+        <span class="text-[15.5px] font-extrabold text-zinc-100">⚙️ Ajustes</span>
+        <button type="button" class="mp-close-btn" onclick="document.getElementById('pinAdminModal').style.display='none'" title="Cerrar">✕</button>
       </div>
 
-      <div class="border-t border-white/10 pt-3">
-        <input type="password" inputmode="numeric" pattern="[0-9]*" id="pinAdminInput" placeholder="PIN desarrollador" class="text-center font-mono text-[17px] tracking-[0.28em] !py-2 mb-2" onkeydown="if(event.key==='Enter') validarPinDesarrollador()" />
-        <div id="pinAdminErrorMsg" class="text-[11.5px] text-red-400 font-semibold mb-2" style="display:none;"></div>
-        <button id="btnEntrarAdmin" class="small-btn justify-center w-full !py-2 !bg-sky-600/80 !border-none !text-white" onclick="validarPinDesarrollador()">Entrar como desarrollador</button>
+      <!-- SECCIÓN: OPERACIÓN -->
+      <div class="settings-group">
+        <div class="settings-group-title">Operación</div>
+        <div class="settings-group-card">
+          <button type="button" class="settings-row-btn" onclick="abrirListadoDesdeAjustes()">
+            <span class="settings-row-ico">📋</span>
+            <span class="settings-row-text">
+              <span class="settings-row-title">Listado</span>
+              <span class="settings-row-sub">Consulta nodos, CTOs y fotos por pueblo</span>
+            </span>
+            <span class="settings-row-chevron">›</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- SECCIÓN: RENDIMIENTO -->
+      <div class="settings-group">
+        <div class="settings-group-title">Rendimiento</div>
+        <div class="settings-group-card">
+          <label class="settings-row-toggle" for="toggleModoLigero">
+            <span class="settings-row-ico">⚡</span>
+            <span class="settings-row-text">
+              <span class="settings-row-title">Modo ligero</span>
+              <span class="settings-row-sub">Reduce efectos visuales para móviles básicos</span>
+            </span>
+            <span class="lite-switch">
+              <input type="checkbox" id="toggleModoLigero" onchange="toggleModoLigeroUsuario(this.checked)" />
+              <span class="lite-switch-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- SECCIÓN: DESARROLLADOR (CAMPO PIN OCULTO POR DEFECTO) -->
+      <div class="settings-group">
+        <div class="settings-group-title">Desarrollador</div>
+        <div class="settings-group-card">
+          <button type="button" id="btnMostrarPinDev" class="settings-row-btn" onclick="mostrarGatePinDesarrollador()">
+            <span class="settings-row-ico">🛠️</span>
+            <span class="settings-row-text">
+              <span class="settings-row-title">Entrar en modo desarrollador</span>
+              <span class="settings-row-sub">Planos .DXF y configuración del servidor</span>
+            </span>
+            <span class="settings-row-chevron">›</span>
+          </button>
+
+          <div id="devPinGateBox" class="settings-dev-gate" style="display:none;">
+            <input type="password" inputmode="numeric" pattern="[0-9]*" id="pinAdminInput" placeholder="PIN desarrollador" class="text-center font-mono text-[17px] tracking-[0.28em] !py-2 mb-2" onkeydown="if(event.key==='Enter') validarPinDesarrollador()" />
+            <div id="pinAdminErrorMsg" class="text-[11.5px] text-red-400 font-semibold mb-2 text-center" style="display:none;"></div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" class="small-btn justify-center !py-2" onclick="ocultarGatePinDesarrollador()">Cancelar</button>
+              <button type="button" id="btnEntrarAdmin" class="btn-primary-inline !py-2" onclick="validarPinDesarrollador()">Acceder</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECCIÓN: SESIÓN -->
+      <div class="settings-group mb-0">
+        <div class="settings-group-title">Sesión</div>
+        <div class="settings-group-card">
+          <button type="button" class="settings-row-btn" onclick="forzarRecargaPWA()">
+            <span class="settings-row-ico">🔄</span>
+            <span class="settings-row-text">
+              <span class="settings-row-title">Actualizar app</span>
+              <span class="settings-row-sub">Recarga caché y aplica la última versión</span>
+            </span>
+            <span class="settings-row-chevron">›</span>
+          </button>
+          <button type="button" class="settings-row-btn is-danger" onclick="cerrarSesionPin()">
+            <span class="settings-row-ico">🔒</span>
+            <span class="settings-row-text">
+              <span class="settings-row-title">Cerrar sesión</span>
+              <span class="settings-row-sub">Borra el PIN guardado en este dispositivo</span>
+            </span>
+            <span class="settings-row-chevron">›</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -87,7 +144,10 @@
   <!-- 2. PANEL DE DESARROLLADOR -->
   <div id="ajustesModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'ajustesModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="text-[15px] font-extrabold text-sky-400 mb-3">🛠️ Panel desarrollador</div>
+      <div class="settings-modal-head">
+        <span class="text-[15px] font-extrabold text-sky-400">🛠️ Panel desarrollador</span>
+        <button type="button" class="mp-close-btn" onclick="document.getElementById('ajustesModal').style.display='none'" title="Cerrar">✕</button>
+      </div>
 
       <div class="bg-zinc-950 border border-white/10 rounded-xl p-3 mb-3">
         <div class="text-[12px] font-bold text-sky-400 mb-1">📐 Planos .DXF</div>
@@ -176,7 +236,7 @@
       <div class="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-400/40 flex items-center justify-center mx-auto mb-2.5 text-amber-300 text-base">⚠️</div>
       <div class="text-[14.5px] font-extrabold text-amber-200 mb-1.5">¿Cambiar código?</div>
       <div id="textoAvisoCambioCompletar" class="text-[12px] text-zinc-300 mb-3.5 leading-relaxed"></div>
-      <button type="button" class="btn-confirm !m-0 !py-2.5 !bg-gradient-to-b !from-sky-500 !to-sky-600 !border-sky-300/50 !text-white" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
+      <button type="button" class="btn-primary-inline w-full !py-2.5" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
     </div>
   </div>
 
@@ -196,8 +256,8 @@
         <button type="button" class="mp-close-btn" onclick="document.getElementById('potenciaModal').style.display='none'" title="Cerrar">✕</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="btn-cam-direct !min-h-[46px] !text-[12.5px]" onclick="elegirOpcionPotencia('HACER_FOTO')">📷 Cámara</button>
-        <button type="button" class="btn-gal-wide !py-2.5 !text-[12.5px]" onclick="elegirOpcionPotencia('SUBIR_ARCHIVO')">🖼️ Galería</button>
+        <button type="button" class="btn-cam-direct !min-h-[46px] !text-[12.5px] !flex-row !gap-1.5" onclick="elegirOpcionPotencia('HACER_FOTO')">📷 Cámara</button>
+        <button type="button" class="btn-gal-compact !min-h-[46px] !text-[12.5px]" onclick="elegirOpcionPotencia('SUBIR_ARCHIVO')">🖼️ Galería</button>
       </div>
       <div id="potThumbsWrap" style="display:none;" class="mt-3 pt-2.5 border-t border-white/10">
         <div class="text-[11px] font-semibold text-zinc-400">O usar una foto existente como Potencia:</div>
@@ -211,8 +271,8 @@
     <div class="modal-box" onclick="event.stopPropagation()">
       <div id="tituloAddFotoModal" class="text-[14.5px] font-extrabold text-sky-400 mb-2.5">Añadir foto</div>
       <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="btn-cam-direct !min-h-[46px] !text-[12.5px]" onclick="elegirOrigenAddFoto('CAMARA')">📷 Cámara</button>
-        <button type="button" class="btn-gal-wide !py-2.5 !text-[12.5px]" onclick="elegirOrigenAddFoto('GALERIA')">🖼️ Galería</button>
+        <button type="button" class="btn-cam-direct !min-h-[46px] !text-[12.5px] !flex-row !gap-1.5" onclick="elegirOrigenAddFoto('CAMARA')">📷 Cámara</button>
+        <button type="button" class="btn-gal-compact !min-h-[46px] !text-[12.5px]" onclick="elegirOrigenAddFoto('GALERIA')">🖼️ Galería</button>
       </div>
     </div>
   </div>
@@ -272,10 +332,11 @@
     </div>
   </div>
 
-  <!-- MENÚ FLOTANTE GLOBAL PARA FRANJA SELECTORA DE VISTAS (position: fixed, NUNCA RECORTADO) -->
+  <!-- MENÚS FLOTANTES GLOBALES (position: fixed, BLINDADOS DENTRO DEL VIEWPORT) -->
   <div id="vistaSelectorFloatMenu" class="vista-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
+  <div id="dotsFloatMenu" class="dots-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
 
-  <!-- INPUTS OCULTOS GLOBALES (vistaFileInput CON multiple PARA LONG-PRESS MÚLTIPLE EN WEB + APK) -->
+  <!-- INPUTS OCULTOS GLOBALES -->
   <input type="file" id="camInput" accept="image/*" capture="environment" style="display:none" onchange="archivosSeleccionados(event, 'CAMARA')" />
   <input type="file" id="vistaFileInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'ARCHIVO_VISTA')" />
   <input type="file" id="cardGalMultiInput" accept="image/*" multiple style="display:none" onchange="archivosSeleccionados(event, 'CARD_MULTI')" />
@@ -304,13 +365,13 @@
       </div>
     </header>
 
-    <!-- BANNERS GLOBALES (COLA OFFLINE / PROGRESO SUBIDA) -->
+    <!-- BANNERS GLOBALES (SOLO COLA OFFLINE / PROGRESO SUBIDA) -->
     <div class="global-banners">
       <div id="bannerColaOffline" style="display:none;" class="offline-queue-banner">
         <div id="textoColaOffline" class="text-[11.5px] font-semibold text-amber-200">
           📡 Pendientes sin red
         </div>
-        <button type="button" id="btnReintentarColaOffline" class="small-btn !bg-sky-600 !text-white !border-none !font-bold !py-1 !px-2.5" onclick="reintentarSubidaPendienteOffline()">
+        <button type="button" id="btnReintentarColaOffline" class="btn-primary-inline !py-1 !px-2.5 !text-[11px]" onclick="reintentarSubidaPendienteOffline()">
           🔄 Reintentar
         </button>
       </div>
@@ -334,7 +395,6 @@
         <div class="tab-pane-inner">
           <div class="box">
             <div class="cam-hint-bar-top">Un toque abre Cámara · Mantén pulsado abre galería</div>
-            <div id="ocrStatusHintCaja" class="ocr-hint-inline" style="display:none;"></div>
 
             <div id="cam4GridCaja" class="cam-4-grid">
               <button type="button" class="btn-cam-direct js-cam-vista-btn" data-vista="Abierta" oncontextmenu="return false">
@@ -365,14 +425,6 @@
               🖼️ Añadir desde galería
             </button>
 
-            <div id="bannerAlejadoCaja" class="away-warn-banner" style="display:none;">
-              <div id="textoAlejadoCaja" class="text-[11.5px] font-semibold text-amber-200 leading-snug"></div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button type="button" class="small-btn !bg-emerald-600 !border-none !text-white !py-1 !px-2.5 !text-[11px]" onclick="abrirConfirmacionSubida('caja')">☁️ Subir</button>
-                <button type="button" class="mp-close-btn" onclick="descartarAvisoAlejadoCaja()" title="Cerrar">✕</button>
-              </div>
-            </div>
-
             <div id="contenedorCaja"></div>
 
             <button id="btnSubirCaja" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida('caja')">
@@ -386,8 +438,6 @@
       <section id="vistaLotes" class="tab-pane">
         <div class="tab-pane-inner">
           <div class="box">
-            <div id="ocrStatusHintLotes" class="ocr-hint-inline" style="display:none;"></div>
-
             <button type="button" class="btn-gal-wide" onclick="abrirPaqueteFotos()">
               🖼️ Añadir fotos (1 o varias cajas)
             </button>
@@ -395,7 +445,7 @@
             <div id="bannerPuebloEnBloque" style="display:none;" class="mt-2.5 bg-amber-500/10 border border-amber-500/40 rounded-xl px-3 py-2 flex justify-between items-center gap-2 relative">
               <span class="text-[11.5px] font-semibold text-amber-200">⚠️ Varias cajas sin GPS</span>
               <div class="relative">
-                <button type="button" class="small-btn !bg-sky-600 !text-white !border-none !font-bold" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
+                <button type="button" class="btn-primary-inline !py-1.5 !px-2.5 !text-[11px]" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
                   Elegir pueblo ▾
                 </button>
                 <div id="menuPuebloMasivo" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
@@ -421,7 +471,7 @@
               <input type="text" id="mapaBuscarInput" placeholder="🔍 Ej. Nodo 29 Águilas, CTO 3 2 Garrucha..." oninput="actualizarBotonLimpiarMapa()" onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
               <button type="button" id="btnLimpiarBuscarMapa" class="map-search-clear" onclick="limpiarBusquedaMapa()" title="Limpiar búsqueda">✕</button>
             </div>
-            <button type="button" class="small-btn !bg-sky-600 !border-none !text-white !px-3.5 shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
+            <button type="button" class="btn-primary-inline !px-3.5 shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
           </div>
 
           <button type="button" id="btnCapaMapa" class="map-layer-btn" onclick="alternarCapaMapa()">🛰️ Satélite</button>
@@ -451,7 +501,7 @@
                 </button>
                 <div id="menuEstadoPueblo" class="custom-dd-menu left-0 w-full" onclick="event.stopPropagation()"></div>
               </div>
-              <input type="search" id="inputBuscarListado" placeholder="🔍 Buscar..." class="!w-[132px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
+              <input type="search" id="inputBuscarListado" placeholder="🔍 Buscar..." class="!w-[126px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
               <button type="button" class="small-btn !py-2 !px-2.5 shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar">🔄</button>
             </div>
 
@@ -470,7 +520,7 @@
 
     </main>
 
-    <!-- BARRA DE NAVEGACIÓN: 3 PESTAÑAS FIJAS -->
+    <!-- BARRA DE NAVEGACIÓN PRINCIPAL: 3 PESTAÑAS FIJAS PROTAGONISTAS -->
     <nav id="appNavBar" class="app-nav" aria-label="Navegación principal">
       <button type="button" class="nav-item active" id="tabCaja" onclick="cambiarTab('caja')">
         <span class="nav-ico">📷</span>
@@ -491,9 +541,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.3"></script>
-  <script src="./ruleta.js?v=5.3"></script>
-  <script src="./mapa-dxf.js?v=5.3"></script>
-  <script src="./app.js?v=5.3"></script>
+  <script src="./core.js?v=5.4"></script>
+  <script src="./ruleta.js?v=5.4"></script>
+  <script src="./mapa-dxf.js?v=5.4"></script>
+  <script src="./app.js?v=5.4"></script>
 </body>
 </html>
