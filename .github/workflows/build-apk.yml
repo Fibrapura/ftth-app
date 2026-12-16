@@ -94,7 +94,7 @@ jobs:
                   minSdk 24
                   targetSdk 34
                   versionCode 100 + buildNum
-                  versionName "5.3.${buildNum}"
+                  versionName "5.5"
               }
 
               signingConfigs {
