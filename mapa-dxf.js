@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.3 — MAPA-DXF.JS
-// Marcadores Diseño 3 (progreso proporcional CSS puro, CTO 4/4 · Nodo/Emp 2/2),
-// ficha inferior ultra-limpia, memoria de selección al pulsar Añadir y DXF intacto
+// FTTH STUDIO PRO v5.4 — MAPA-DXF.JS
+// Marcadores Diseño 3 (0% gris pizarra + borde blanco sin ámbar · >0% aro verde
+// · 100% verde sólido), ficha limpia, salto desde Listado y compilador DXF intacto
 // ============================================================================
 
 let _leafletMap = null;
@@ -82,7 +82,6 @@ function calcularProgresoElementoMapa(item, est) {
       const hechas = (v.Abierta ? 1 : 0) + (v.Cerrada ? 1 : 0) + (v.Potencia ? 1 : 0) + (v["Panorámica"] ? 1 : 0);
       return { hechas, total: 4, completo: hechas >= 4 };
     }
-    // Nodos y Empalmes: solo Abierta + Panorámica cuentan para el 100 % (Cerrada opcional)
     const hechas = (v.Abierta ? 1 : 0) + (v["Panorámica"] ? 1 : 0);
     return { hechas, total: 2, completo: hechas >= 2 };
   }
@@ -279,7 +278,7 @@ async function asegurarRegistroDriveParaMapa(pueblo) {
   }
 }
 
-// Marcadores Diseño 3 en CSS puro (0 % aro ámbar · >0 % aro verde conic-gradient · 100 % verde sólido)
+// Marcadores Diseño 3 en CSS puro: 0% gris pizarra + borde blanco 2px (sin ámbar), >0% aro verde, 100% verde sólido
 function construirIconoMarcadorMapa(item, prog, zoom, isSelected, isSearched) {
   const big = zoom >= 17;
   const extraClass = isSearched ? " is-searched" : (isSelected ? " is-selected" : "");
@@ -448,7 +447,7 @@ function refrescarMarcadoresMapa() {
     if (reservarEtiqueta(item, labelVisible, forzarLabel)) {
       const labelClass = forzarLabel
         ? "ftth-map-label highlight"
-        : (prog.completo ? "ftth-map-label ok" : "ftth-map-label pend");
+        : (prog.completo ? "ftth-map-label ok" : (prog.hechas > 0 ? "ftth-map-label pend" : "ftth-map-label zero"));
       marker.bindTooltip(labelVisible, {
         permanent: true,
         direction: "top",
@@ -484,7 +483,7 @@ function renderContenidoPopupMapa(item) {
   const codVis = formatearCodigoVisible(item.tipo, item.codigo);
   const empPalabra = item.tipo === "CTO" ? etiquetaEmplazamiento(item.emp) : "";
   const countTxt = `${prog.hechas} de ${prog.total} fotos`;
-  const countCls = prog.completo ? "text-emerald-400" : "text-amber-300";
+  const countCls = prog.completo ? "text-emerald-400" : (prog.hechas > 0 ? "text-emerald-300" : "text-zinc-300");
 
   const grp1Txt = empPalabra ? `${codVis} · ${empPalabra}` : codVis;
   const grp2Txt = `${item.pueblo} · ${countTxt}`;
@@ -522,7 +521,6 @@ function renderContenidoPopupMapa(item) {
   if (btnUsar) {
     btnUsar.textContent = tieneAlgunaFoto ? "📸 Añadir más" : "📸 Añadir";
     btnUsar.onclick = () => {
-      // Conservar _mapaSelectedKey y el popup abierto para volver exactamente a esta ficha
       if (typeof window.iniciarCompletarElemento === "function") {
         window.iniciarCompletarElemento(item.pueblo, item.codigo, item.tipo, item.lat, item.lng);
       }
@@ -775,14 +773,27 @@ async function buscarDireccionEnMapa() {
   }
 }
 
-// Salto directo desde notificación Android al elemento exacto en 📍 Mapa
-window.enfocarElementoEnMapa = function (pueblo, codigo, tipo) {
+// Salto directo desde notificación Android o botón 📍 de Listado al elemento exacto en 📍 Mapa
+window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, lngOpt = null) {
   const puebloReal = obtenerPuebloOficialExacto(pueblo) || pueblo;
   const info = normalizarCodigoStrict(codigo);
   const codFinal = info ? info.codigo : String(codigo || "").trim();
   if (!codFinal) return false;
 
-  const item = buscarElementoEnDiccionarioPorPueblo(codFinal, puebloReal ? [puebloReal] : null, null, null);
+  let item = buscarElementoEnDiccionarioPorPueblo(codFinal, puebloReal ? [puebloReal] : null, null, null);
+  if (!item && typeof latOpt === "number" && typeof lngOpt === "number" && isFinite(latOpt) && isFinite(lngOpt)) {
+    item = {
+      key: `${puebloReal}|${codFinal}`,
+      pueblo: puebloReal,
+      codigo: codFinal,
+      lat: latOpt,
+      lng: lngOpt,
+      tipo: tipo || (info ? info.tipo : "CTO"),
+      nodo: info ? info.nodo : "",
+      emp: ""
+    };
+  }
+
   if (!item) {
     mostrarToast(`${formatearCodigoVisible(tipo, codFinal)} sin coordenadas en plano`, 3200);
     return false;
@@ -805,7 +816,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo) {
       _leafletMap.setView([item.lat, item.lng], 19, { animate: false });
       abrirPopupMapaElemento(item);
     }
-  }, 240);
+  }, 220);
 
   return true;
 };
