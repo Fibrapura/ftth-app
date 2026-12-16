@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes, viewport-fit=cover" />
   <meta name="theme-color" content="#09090b" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="FTTH Studio" />
@@ -36,7 +37,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.4" />
+  <link rel="stylesheet" href="./styles.css?v=5.5" />
 </head>
 <body>
 
@@ -332,6 +333,40 @@
     </div>
   </div>
 
+  <!-- 12. MODAL SELECTOR DE DESTINO PARA FOTOS COMPARTIDAS (APK v5.5) -->
+  <div id="sharedPhotosModal" class="modal-overlay" onclick="cerrarModalFondoCompartidas(event)">
+    <div class="modal-box shared-modal-box" onclick="event.stopPropagation()">
+      <div id="tituloSharedPhotosModal" class="shared-modal-title">📥 Has compartido 1 foto</div>
+      <div class="shared-modal-sub">¿Dónde quieres llevarlas?</div>
+
+      <div class="shared-options-list">
+        <button type="button" id="btnSharedDestinoCaja" class="shared-dest-btn" onclick="elegirDestinoFotosCompartidas('caja')">
+          <span class="shared-dest-ico">📷</span>
+          <span class="shared-dest-body">
+            <span class="shared-dest-title">Una caja</span>
+            <span class="shared-dest-desc">Todas son de la misma caja. Documenta sus vistas paso a paso.</span>
+          </span>
+          <span class="shared-dest-arrow">›</span>
+        </button>
+
+        <button type="button" id="btnSharedDestinoLotes" class="shared-dest-btn" onclick="elegirDestinoFotosCompartidas('lotes')">
+          <span class="shared-dest-ico">🗂️</span>
+          <span class="shared-dest-body">
+            <span class="shared-dest-title">Varias cajas</span>
+            <span class="shared-dest-desc">Separa y agrupa automáticamente fotos de 1 o varias cajas.</span>
+          </span>
+          <span class="shared-dest-arrow">›</span>
+        </button>
+      </div>
+
+      <div id="estadoSharedPhotosModal" class="shared-loading-line" style="display:none;">⏳ Importando fotos...</div>
+
+      <button type="button" id="btnSharedCancelar" class="shared-cancel-btn" onclick="cancelarFotosCompartidas()">
+        Cancelar
+      </button>
+    </div>
+  </div>
+
   <!-- MENÚS FLOTANTES GLOBALES (position: fixed, BLINDADOS DENTRO DEL VIEWPORT) -->
   <div id="vistaSelectorFloatMenu" class="vista-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
   <div id="dotsFloatMenu" class="dots-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
@@ -541,9 +576,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.4"></script>
-  <script src="./ruleta.js?v=5.4"></script>
-  <script src="./mapa-dxf.js?v=5.4"></script>
-  <script src="./app.js?v=5.4"></script>
+  <script src="./core.js?v=5.5"></script>
+  <script src="./ruleta.js?v=5.5"></script>
+  <script src="./mapa-dxf.js?v=5.5"></script>
+  <script src="./app.js?v=5.5"></script>
 </body>
 </html>
