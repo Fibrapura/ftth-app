@@ -1,7 +1,8 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.4 — APP.JS COMPLETO (PARTE 1 DE 3)
-// Estado global, arranque, swipe horizontal sin tirones, Drag&Drop PC,
-// pila de navegación Atrás y cambio de pestañas
+// FTTH STUDIO PRO v5.5 — APP.JS COMPLETO (PARTE 1 DE 3)
+// Estado global, arranque, recepción de fotos compartidas APK v5.5,
+// swipe horizontal sin tirones, Drag&Drop PC, pila Atrás, cámara, galería,
+// Potencia y cierre individual de caja
 // ============================================================================
 
 const APP_DATA = {
@@ -39,6 +40,9 @@ const APP_DATA = {
   historial: [],
   navStack: [],
   notifPendiente: null,
+  appInicializada: false,
+  sharedBatchPendiente: null,
+  sharedImportando: false,
   listado: {
     pueblo: localStorage.getItem("ftth_last_pueblo") || "Águilas",
     provincia: localStorage.getItem("ftth_last_prov") || "Murcia",
@@ -229,6 +233,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   sincronizarEstadoColaNativa();
+  APP_DATA.appInicializada = true;
 
   if (!FTTH_STATE.pin) {
     mostrarModalPin("");
@@ -236,13 +241,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     actualizarBadgeConexion(navigator.onLine ? "Ajustes" : "Sin red", navigator.onLine);
     sincronizarInicioSilencioso();
     consumirNotificacionPendienteNativa();
+    comprobarFotosCompartidasPendientes();
   }
 });
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     sincronizarEstadoColaNativa();
-    if (FTTH_STATE.pin) consumirNotificacionPendienteNativa();
+    if (FTTH_STATE.pin) {
+      consumirNotificacionPendienteNativa();
+      comprobarFotosCompartidasPendientes();
+    }
     if (!tieneSubidaNativaV4() && navigator.onLine && FTTH_STATE.pin && APP_DATA.colaOffline.length > 0 && !APP_DATA.subiendo) {
       setTimeout(() => reintentarSubidaPendienteOffline(), 900);
     }
@@ -305,9 +314,11 @@ window.onAppDesbloqueada = async function () {
     const p = APP_DATA.notifPendiente;
     APP_DATA.notifPendiente = null;
     window.abrirElementoDesdeNotificacion(p);
+    comprobarFotosCompartidasPendientes();
     return;
   }
   consumirNotificacionPendienteNativa();
+  comprobarFotosCompartidasPendientes();
   if (FTTH_STATE.tabActual === "listado") {
     intentarAutoDetectarNodoEnListado();
     cargarRegistroDrivePueblo(false);
@@ -368,6 +379,187 @@ window.onCerrarRuletasCabecera = function () {
     programarPrecheckDuplicadosDrive(400);
   }
 };
+
+// ==================== RECEPCIÓN FOTOS COMPARTIDAS ANDROID (APK v5.5) ====================
+function esPinModalBloqueando() {
+  const pm = document.getElementById("pinModal");
+  return Boolean(pm && pm.style.display === "flex");
+}
+
+function limpiarLoteCompartidoNativo(batchId) {
+  if (!batchId) return;
+  try {
+    if (window.AndroidFTTH && typeof window.AndroidFTTH.clearSharedBatch === "function") {
+      window.AndroidFTTH.clearSharedBatch(String(batchId));
+    }
+  } catch (_) {}
+}
+
+function setEstadoCargandoModalCompartidas(cargando, texto = "⏳ Importando fotos...") {
+  const btnCaja = document.getElementById("btnSharedDestinoCaja");
+  const btnLotes = document.getElementById("btnSharedDestinoLotes");
+  const btnCancel = document.getElementById("btnSharedCancelar");
+  const estadoEl = document.getElementById("estadoSharedPhotosModal");
+
+  if (btnCaja) btnCaja.disabled = Boolean(cargando);
+  if (btnLotes) btnLotes.disabled = Boolean(cargando);
+  if (btnCancel) btnCancel.disabled = Boolean(cargando);
+  if (estadoEl) {
+    estadoEl.style.display = cargando ? "block" : "none";
+    estadoEl.textContent = texto;
+  }
+}
+
+function abrirModalFotosCompartidas(batch) {
+  if (!batch || !Array.isArray(batch.files) || batch.files.length === 0) return;
+
+  if (APP_DATA.sharedBatchPendiente && APP_DATA.sharedBatchPendiente.batchId && APP_DATA.sharedBatchPendiente.batchId !== batch.batchId) {
+    limpiarLoteCompartidoNativo(APP_DATA.sharedBatchPendiente.batchId);
+  }
+
+  APP_DATA.sharedBatchPendiente = batch;
+  APP_DATA.sharedImportando = false;
+
+  cerrarFlotantes();
+  if (document.getElementById("zoomModal")?.style.display === "flex" && typeof cerrarZoom === "function") {
+    cerrarZoom();
+  }
+
+  const total = batch.files.length;
+  const titEl = document.getElementById("tituloSharedPhotosModal");
+  if (titEl) {
+    titEl.textContent = total === 1
+      ? "📥 Has compartido 1 foto"
+      : `📥 Has compartido ${total} fotos`;
+  }
+
+  setEstadoCargandoModalCompartidas(false);
+  abrirModalResetScroll("sharedPhotosModal");
+}
+
+function comprobarFotosCompartidasPendientes() {
+  if (!APP_DATA.appInicializada || APP_DATA.sharedImportando) return;
+  if (!FTTH_STATE.pin || esPinModalBloqueando()) return;
+  if (!window.AndroidFTTH || typeof window.AndroidFTTH.consumePendingSharedBatch !== "function") return;
+
+  try {
+    const raw = window.AndroidFTTH.consumePendingSharedBatch();
+    if (!raw || typeof raw !== "string" || !raw.trim()) return;
+    const batch = JSON.parse(raw);
+    if (!batch || !batch.batchId || !Array.isArray(batch.files) || batch.files.length === 0) {
+      if (batch && batch.batchId) limpiarLoteCompartidoNativo(batch.batchId);
+      return;
+    }
+    abrirModalFotosCompartidas(batch);
+  } catch (_) {}
+}
+
+window.onAndroidSharedPhotosReady = function () {
+  comprobarFotosCompartidasPendientes();
+};
+
+function cerrarModalFondoCompartidas(event) {
+  if (APP_DATA.sharedImportando) return;
+  if (event && event.target !== event.currentTarget) return;
+  if (Date.now() - (window.__ftthModalOpenedAt || 0) < 320) return;
+  cancelarFotosCompartidas();
+}
+
+function cancelarFotosCompartidas() {
+  if (APP_DATA.sharedImportando) return;
+  const modal = document.getElementById("sharedPhotosModal");
+  if (modal) modal.style.display = "none";
+
+  const batch = APP_DATA.sharedBatchPendiente;
+  APP_DATA.sharedBatchPendiente = null;
+  setEstadoCargandoModalCompartidas(false);
+
+  if (batch && batch.batchId) {
+    limpiarLoteCompartidoNativo(batch.batchId);
+  }
+}
+window.cancelarFotosCompartidas = cancelarFotosCompartidas;
+
+async function elegirDestinoFotosCompartidas(destino) {
+  if (APP_DATA.sharedImportando) return;
+  const batch = APP_DATA.sharedBatchPendiente;
+  if (!batch || !Array.isArray(batch.files) || batch.files.length === 0) {
+    cancelarFotosCompartidas();
+    return;
+  }
+
+  APP_DATA.sharedImportando = true;
+  const total = batch.files.length;
+  setEstadoCargandoModalCompartidas(
+    true,
+    total === 1 ? "⏳ Importando 1 foto..." : `⏳ Importando ${total} fotos...`
+  );
+
+  const filesDescargados = [];
+
+  try {
+    for (let i = 0; i < batch.files.length; i++) {
+      const item = batch.files[i];
+      if (!item || !item.url) continue;
+
+      if (total >= 4) {
+        setEstadoCargandoModalCompartidas(true, `⏳ Importando ${i + 1} de ${total}...`);
+      }
+
+      try {
+        const resp = await fetch(item.url, { cache: "no-store" });
+        if (!resp || !resp.ok) continue;
+        const blob = await resp.blob();
+        if (!blob || blob.size <= 0) continue;
+
+        const mime = (item.type && item.type !== "image/*")
+          ? item.type
+          : (blob.type || "image/jpeg");
+        const nombre = String(item.name || `compartida_${i + 1}.jpg`);
+        const lastMod = Number(item.lastModified) > 0 ? Number(item.lastModified) : Date.now();
+
+        const fileReal = new File([blob], nombre, {
+          type: mime,
+          lastModified: lastMod
+        });
+        filesDescargados.push(fileReal);
+      } catch (_) {}
+    }
+
+    const modal = document.getElementById("sharedPhotosModal");
+    if (modal) modal.style.display = "none";
+    APP_DATA.sharedBatchPendiente = null;
+
+    const esLotes = destino === "lotes";
+    cambiarTab(esLotes ? "lotes" : "caja");
+
+    if (filesDescargados.length === 0) {
+      mostrarToast("⚠️ No se pudieron leer las fotos compartidas", 3400);
+      return;
+    }
+
+    APP_DATA.reemplazoBorrosaCtx = null;
+    APP_DATA.proximaFotoEsExtra = false;
+
+    if (esLotes) {
+      APP_DATA.targetScopeInput = "lotes";
+      APP_DATA.targetCardIdInput = null;
+      await procesarListaDeArchivos(filesDescargados, "PAQUETE", "Cerrada", null);
+    } else {
+      APP_DATA.targetScopeInput = "caja";
+      APP_DATA.targetCardIdInput = APP_DATA.cajaCard ? APP_DATA.cajaCard.id : null;
+      await procesarListaDeArchivos(filesDescargados, "CARD_MULTI", "Cerrada", null);
+    }
+  } finally {
+    limpiarLoteCompartidoNativo(batch.batchId);
+    APP_DATA.sharedBatchPendiente = null;
+    APP_DATA.sharedImportando = false;
+    setEstadoCargandoModalCompartidas(false);
+    const modalFinal = document.getElementById("sharedPhotosModal");
+    if (modalFinal) modalFinal.style.display = "none";
+    setTimeout(() => comprobarFotosCompartidasPendientes(), 120);
+  }
+}
 
 // ==================== FIX DEFINITIVO SWIPE HORIZONTAL (CERO renderTarjetas EN touchmove) ====================
 function configurarSwipeEntrePestanas() {
@@ -1586,6 +1778,13 @@ async function ejecutarCerrarCajaConfirmada() {
   programarPrecheckDuplicadosDrive(400);
   mostrarToast("Caja cerrada");
 }
+
+// ============================================================================
+// FTTH STUDIO PRO v5.5 — APP.JS COMPLETO (PARTE 2 DE 3)
+// Creación de tarjetas, tubería de fotos, OCR híbrido ML Kit + Gemini + dBm,
+// incidencias, consolidación post-OCR, triangulación DXF, menús flotantes
+// y renderizado de Una caja / Varias cajas
+// ============================================================================
 
 // ==================== CREACIÓN DE TARJETAS, VISTA PREVIA 0 MS Y TUBERÍA INTELIGENTE ====================
 function crearTarjetaNueva(opts = {}) {
@@ -4363,6 +4562,13 @@ function evaluarProgresoLocalTarjeta(card) {
   if (faltan.length === 0) return { ok: true, texto: "✅ Completa (2/2)" };
   return { ok: false, texto: `🟠 ${textoFaltanVistas(faltan)}` };
 }
+
+// ============================================================================
+// FTTH STUDIO PRO v5.5 — APP.JS COMPLETO (PARTE 3 DE 3)
+// Zoom con aislamiento de incidencias, mover/separar/eliminar local,
+// pueblos, precheck duplicados, subida iOS/Android, persistencia/copias,
+// flujo Mapa/Listado, notificaciones y gestión de fotos en Drive
+// ============================================================================
 
 // ==================== ZOOM CON AISLAMIENTO ESTRICTO DE INCIDENCIAS ====================
 function construirListaZoomTarjeta(card) {
