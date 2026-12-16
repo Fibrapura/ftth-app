@@ -1,8 +1,9 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.4 — CORE.JS (COMPLETO)
+// FTTH STUDIO PRO v5.5 — CORE.JS (COMPLETO)
 // Fix definitivo doble toque Zoom, detector borrosas calibrado 160x160
 // (anti-falsos positivos en arquetas/garajes), cierre global captura para
-// #dotsFloatMenu y #vistaSelectorFloatMenu, Ajustes dev plegado, GPS fino 5s
+// #dotsFloatMenu y #vistaSelectorFloatMenu, cierre limpio #sharedPhotosModal
+// en handleAndroidBack, Ajustes dev plegado, GPS fino 5s
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -2274,6 +2275,13 @@ window.handleAndroidBack = function (desdePopstate) {
   const ddAbiertos = Array.from(document.querySelectorAll(".custom-dd-menu")).filter(m => m.style.display === "block");
   if (ddAbiertos.length > 0) {
     ddAbiertos.forEach(m => { m.style.display = "none"; });
+    return "HANDLED";
+  }
+
+  const sharedEl = document.getElementById("sharedPhotosModal");
+  if (sharedEl && sharedEl.style.display === "flex") {
+    if (typeof window.cancelarFotosCompartidas === "function") window.cancelarFotosCompartidas();
+    else sharedEl.style.display = "none";
     return "HANDLED";
   }
 
