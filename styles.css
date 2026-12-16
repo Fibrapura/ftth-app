@@ -1,5 +1,5 @@
 /* ============================================================================
-   FTTH STUDIO PRO v5.4 — DESIGN SYSTEM & ESTILOS UNIFICADOS
+   FTTH STUDIO PRO v5.5 — DESIGN SYSTEM & ESTILOS UNIFICADOS
    ============================================================================ */
 :root {
   /* Paleta primaria y secundaria unificada */
@@ -1990,6 +1990,128 @@ select:focus, input:focus {
 .pot-thumb-btn.active { border-color: rgba(52, 211, 153, 0.72); background: rgba(16, 185, 129, 0.16); }
 .pot-thumb-btn img { width: 100%; height: 88px; object-fit: cover; border-radius: 7px; display: block; background: var(--bg); }
 
+/* ==================== MODAL SELECTOR FOTOS COMPARTIDAS (v5.5) ==================== */
+.shared-modal-box {
+  padding: 18px 16px 14px 16px;
+}
+.shared-modal-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+.shared-modal-sub {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 14px;
+}
+.shared-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.shared-dest-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 13px;
+  border-radius: var(--r-lg);
+  background: var(--surface-card);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 8px 20px -14px rgba(2, 132, 199, 0.5);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.13s, background 0.14s, border-color 0.14s, opacity 0.14s;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.shared-dest-btn:hover {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: var(--accent-border);
+}
+.shared-dest-btn:active {
+  transform: scale(0.975);
+  background: rgba(56, 189, 248, 0.18);
+}
+.shared-dest-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+  transform: none;
+}
+.shared-dest-ico {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--accent-bg);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+.shared-dest-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+}
+.shared-dest-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.2;
+}
+.shared-dest-desc {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.shared-dest-arrow {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+  line-height: 1;
+}
+.shared-loading-line {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.shared-cancel-btn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, opacity 0.14s;
+}
+.shared-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-soft);
+}
+.shared-cancel-btn:active {
+  background: rgba(255, 255, 255, 0.09);
+}
+.shared-cancel-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* ==================== MODALES Y VISOR ZOOM CARRUSEL FOCAL ==================== */
 .modal-overlay {
   display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88);
@@ -2148,6 +2270,7 @@ body.lite-mode .thumb-skeleton {
 body.lite-mode .ftth-pulse-halo { display: none !important; }
 body.lite-mode .box,
 body.lite-mode .element-card,
-body.lite-mode .modal-box {
+body.lite-mode .modal-box,
+body.lite-mode .shared-dest-btn {
   box-shadow: none !important;
 }
