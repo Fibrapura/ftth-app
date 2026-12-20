@@ -1383,6 +1383,11 @@ select:focus, input:focus {
   position: relative;
 }
 
+/* ============================================================================
+   FTTH STUDIO PRO v5.6 — DESIGN SYSTEM ESTRICTO & ESTILOS UNIFICADOS (PARTE 2/2)
+   Continuación directa de styles.css (pegar inmediatamente debajo de Parte 1/2)
+   ============================================================================ */
+
 /* ==================== RULETA CILÍNDRICA 3D ==================== */
 .wheel-drawer {
   background: var(--surface-wheel-bg);
