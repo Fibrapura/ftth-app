@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.4 — MAPA-DXF.JS
-// Marcadores Diseño 3 (0% gris pizarra + borde blanco sin ámbar · >0% aro verde
-// · 100% verde sólido), ficha limpia, salto desde Listado y compilador DXF intacto
+// FTTH STUDIO PRO v5.6 — MAPA-DXF.JS (PARTE 1 DE 2)
+// Marcadores Diseño 3, 🎯 Aislar Nodo con visibilidad permanente y anti-solape,
+// filtro Todas/Pendientes, ficha limpia y salto desde Listado/Notificación
 // ============================================================================
 
 let _leafletMap = null;
@@ -16,6 +16,8 @@ let _mapaMoveDebounce = null;
 let _mapaSelectedKey = null;
 let _mapaSelectedItem = null;
 let _mapaSearchedItem = null;
+let _nodoAislado = null; // { pueblo, numNodo, nodoNombre }
+let _mapaFiltroEstado = "TODAS"; // "TODAS" | "PENDIENTES"
 const _pueblosDriveCargandoSet = new Set();
 
 const EMPLAZAMIENTOS_MAPA = ["A", "F", "R", "P", "G", "T"];
@@ -90,7 +92,166 @@ function calcularProgresoElementoMapa(item, est) {
   return { hechas, total, completo: Boolean(est.completo) || hechas >= total };
 }
 
-// ==================== MAPA PANTALLA COMPLETA (LEAFLET SIN ATRIBUCIÓN) ====================
+function obtenerNumNodoDeItemMapa(item) {
+  if (!item || item.tipo === "EMPALME_RA") return null;
+  if (typeof item.numNodo === "number" && isFinite(item.numNodo) && item.numNodo >= 1) {
+    return item.numNodo;
+  }
+  const info = normalizarCodigoStrict(item.codigo);
+  if (info && info.tipo !== "EMPALME_RA" && info.numNodo >= 1) return info.numNodo;
+  const m = String(item.nodo || "").match(/(\d{1,2})/);
+  if (m) {
+    const n = Number(m[1]);
+    if (n >= 1 && n <= 99) return n;
+  }
+  return null;
+}
+
+function obtenerElementosDeNodoAislado(pueblo, numNodo) {
+  const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
+  const vistos = new Map();
+  const nTarget = Number(numNodo);
+
+  Object.keys(porPueblo).forEach(clave => {
+    const mapa = porPueblo[clave] || {};
+    Object.keys(mapa).forEach(codigo => {
+      const pt = mapa[codigo];
+      if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
+
+      const puebloReal = resolverPuebloDePuntoDxf(clave, codigo, pt);
+      if (puebloReal !== pueblo) return;
+
+      const tipo = pt.tipo || (normalizarCodigoStrict(codigo)?.tipo) || "CTO";
+      if (tipo === "EMPALME_RA") return;
+
+      const nItem = obtenerNumNodoDeItemMapa({ codigo, tipo, nodo: pt.nodo, numNodo: pt.numNodo });
+      if (nItem !== nTarget) return;
+
+      const k = `${puebloReal}|${codigo}`;
+      if (!vistos.has(k) || esPuebloOficial(clave)) {
+        vistos.set(k, {
+          key: k,
+          pueblo: puebloReal,
+          codigo,
+          lat: pt.lat,
+          lng: pt.lng,
+          tipo,
+          nodo: pt.nodo || `Nodo ${String(nTarget).padStart(2, "0")}`,
+          numNodo: nTarget,
+          emp: pt.emp || ""
+        });
+      }
+    });
+  });
+
+  return Array.from(vistos.values());
+}
+
+// ==================== AISLAR NODO Y FILTRO TODAS / PENDIENTES ====================
+function estaNodoAisladoMapa() {
+  return Boolean(_nodoAislado);
+}
+window.estaNodoAisladoMapa = estaNodoAisladoMapa;
+
+function actualizarPastillaNodoAislado(visiblesCount = null, totalNodo = null) {
+  const pill = document.getElementById("mapaAisladoPill");
+  const txt = document.getElementById("mapaAisladoTxt");
+  if (!pill || !txt) return;
+
+  if (!_nodoAislado) {
+    pill.classList.remove("is-visible");
+    txt.textContent = "";
+    return;
+  }
+
+  const total = typeof totalNodo === "number"
+    ? totalNodo
+    : obtenerElementosDeNodoAislado(_nodoAislado.pueblo, _nodoAislado.numNodo).length;
+  const nPad = String(_nodoAislado.numNodo).padStart(2, "0");
+
+  if (_mapaFiltroEstado === "PENDIENTES" && typeof visiblesCount === "number" && visiblesCount !== total) {
+    txt.textContent = `🎯 Nodo ${nPad} aislado (${visiblesCount}/${total} elem.)`;
+  } else {
+    txt.textContent = `🎯 Nodo ${nPad} aislado (${total} elem.)`;
+  }
+  pill.classList.add("is-visible");
+}
+
+function activarAislamientoNodo(pueblo, numNodo) {
+  const n = Number(numNodo);
+  if (!pueblo || !isFinite(n) || n < 1) return;
+
+  const elementos = obtenerElementosDeNodoAislado(pueblo, n);
+  if (!elementos.length) {
+    mostrarToast("No se encontraron elementos de este nodo en el plano", 2600);
+    return;
+  }
+
+  const nPad = String(n).padStart(2, "0");
+  _nodoAislado = {
+    pueblo,
+    numNodo: n,
+    nodoNombre: `Nodo ${nPad}`
+  };
+
+  cerrarPopupMapa();
+  asegurarRegistroDriveParaMapa(pueblo);
+  actualizarPastillaNodoAislado(null, elementos.length);
+
+  if (_leafletMap) {
+    const latLngs = elementos.map(it => [it.lat, it.lng]);
+    if (latLngs.length === 1) {
+      _leafletMap.setView(latLngs[0], 19, { animate: !FTTH_STATE.liteMode });
+    } else {
+      const bounds = L.latLngBounds(latLngs);
+      _leafletMap.fitBounds(bounds, {
+        paddingTopLeft: [36, 138],
+        paddingBottomRight: [36, 48],
+        maxZoom: 19,
+        animate: !FTTH_STATE.liteMode
+      });
+    }
+    refrescarMarcadoresMapa();
+  }
+}
+window.activarAislamientoNodo = activarAislamientoNodo;
+
+function salirAislamientoNodo(silencioso = false) {
+  if (!_nodoAislado) return;
+  _nodoAislado = null;
+  actualizarPastillaNodoAislado();
+  if (_leafletMap) {
+    refrescarMarcadoresMapa();
+    if (_mapaSelectedItem && _mapaSelectedKey) {
+      renderContenidoPopupMapa(_mapaSelectedItem);
+    }
+  }
+  if (!silencioso) {
+    mostrarToast("Aislamiento desactivado", 1600);
+  }
+}
+window.salirAislamientoNodo = salirAislamientoNodo;
+
+function cambiarFiltroEstadoMapa(estado) {
+  const next = estado === "PENDIENTES" ? "PENDIENTES" : "TODAS";
+  _mapaFiltroEstado = next;
+
+  document.getElementById("btnMapaFiltroTodas")?.classList.toggle("active", next === "TODAS");
+  document.getElementById("btnMapaFiltroPendientes")?.classList.toggle("active", next === "PENDIENTES");
+
+  if (next === "PENDIENTES" && _mapaSelectedItem) {
+    const est = obtenerEstadoElementoEnDrive(_mapaSelectedItem.pueblo, _mapaSelectedItem.codigo);
+    const prog = calcularProgresoElementoMapa(_mapaSelectedItem, est);
+    if (prog.completo) cerrarPopupMapa();
+  }
+
+  if (_leafletMap) {
+    refrescarMarcadoresMapa();
+  }
+}
+window.cambiarFiltroEstadoMapa = cambiarFiltroEstadoMapa;
+
+// ==================== MAPA PANTALLA COMPLETA ====================
 function iniciarOMostrarMapa(centroForzado = null, zoomForzado = null) {
   if (!_leafletMap) {
     const initLat = centroForzado ? centroForzado.lat : (FTTH_STATE.gpsLive.ok ? FTTH_STATE.gpsLive.lat : 37.247);
@@ -144,6 +305,7 @@ function iniciarOMostrarMapa(centroForzado = null, zoomForzado = null) {
       actualizarMarcadorUsuarioMapa(FTTH_STATE.gpsLive);
     }
     actualizarBotonLimpiarMapa();
+    actualizarPastillaNodoAislado();
     refrescarMarcadoresMapa();
     if (_mapaSelectedItem && _mapaSelectedKey) {
       renderContenidoPopupMapa(_mapaSelectedItem);
@@ -211,10 +373,14 @@ function actualizarMarcadorUsuarioMapa(gps) {
   if (!_leafletMap || !gps || !gps.ok) return;
 
   if (!_userMarker) {
+    const colRing = obtenerVarCss("--d3-user-ring");
+    const colDot = obtenerVarCss("--d3-user-dot");
+    const colWhite = obtenerVarCss("--border-white");
+
     _userAccuracyCircle = L.circle([gps.lat, gps.lng], {
       radius: Math.min(80, Math.max(8, gps.acc || 15)),
-      color: "#38bdf8",
-      fillColor: "#38bdf8",
+      color: colRing,
+      fillColor: colRing,
       fillOpacity: 0.14,
       weight: 1,
       interactive: false
@@ -222,9 +388,9 @@ function actualizarMarcadorUsuarioMapa(gps) {
 
     _userMarker = L.circleMarker([gps.lat, gps.lng], {
       radius: 7,
-      color: "#ffffff",
+      color: colWhite,
       weight: 2.5,
-      fillColor: "#0284c7",
+      fillColor: colDot,
       fillOpacity: 1,
       interactive: false
     }).addTo(_leafletMap);
@@ -278,7 +444,6 @@ async function asegurarRegistroDriveParaMapa(pueblo) {
   }
 }
 
-// Marcadores Diseño 3 en CSS puro: 0% gris pizarra + borde blanco 2px (sin ámbar), >0% aro verde, 100% verde sólido
 function construirIconoMarcadorMapa(item, prog, zoom, isSelected, isSearched) {
   const big = zoom >= 17;
   const extraClass = isSearched ? " is-searched" : (isSelected ? " is-selected" : "");
@@ -330,7 +495,7 @@ function actualizarAvisoZoomMapa(zoom) {
   const popup = document.getElementById("mapaPopupElemento");
   if (!hint) return;
   const popupAbierto = popup && popup.style.display === "block";
-  hint.style.display = (zoom <= 15 && !popupAbierto) ? "block" : "none";
+  hint.style.display = (!_nodoAislado && zoom <= 15 && !popupAbierto) ? "block" : "none";
 }
 
 function refrescarMarcadoresMapa() {
@@ -338,60 +503,9 @@ function refrescarMarcadoresMapa() {
   const center = _leafletMap.getCenter();
   const bounds = _leafletMap.getBounds().pad(0.15);
   const zoom = _leafletMap.getZoom();
-  const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
   const searchedKey = _mapaSearchedItem ? _mapaSearchedItem.key : null;
 
   actualizarAvisoZoomMapa(zoom);
-
-  const vistos = new Map();
-  Object.keys(porPueblo).forEach(clave => {
-    const mapa = porPueblo[clave] || {};
-    Object.keys(mapa).forEach(codigo => {
-      const pt = mapa[codigo];
-      if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
-      if (!bounds.contains([pt.lat, pt.lng])) return;
-
-      const puebloReal = resolverPuebloDePuntoDxf(clave, codigo, pt);
-      const k = `${puebloReal}|${codigo}`;
-      const tipo = pt.tipo || "CTO";
-
-      if (zoom <= 15) {
-        const esEspecial = (k === searchedKey) || (k === _mapaSelectedKey);
-        if (!esEspecial && tipo !== "NODO" && tipo !== "EMPALME_RA") return;
-      }
-
-      const dist = distanciaMetros(center.lat, center.lng, pt.lat, pt.lng);
-      if (!vistos.has(k) || esPuebloOficial(clave)) {
-        vistos.set(k, {
-          key: k,
-          pueblo: puebloReal,
-          codigo,
-          lat: pt.lat,
-          lng: pt.lng,
-          tipo,
-          nodo: pt.nodo || "",
-          emp: pt.emp || "",
-          dist
-        });
-      }
-    });
-  });
-
-  if (_mapaSearchedItem && bounds.contains([_mapaSearchedItem.lat, _mapaSearchedItem.lng]) && !vistos.has(_mapaSearchedItem.key)) {
-    vistos.set(_mapaSearchedItem.key, {
-      ..._mapaSearchedItem,
-      dist: distanciaMetros(center.lat, center.lng, _mapaSearchedItem.lat, _mapaSearchedItem.lng)
-    });
-  }
-
-  let candidatos = Array.from(vistos.values());
-
-  if (zoom <= 15) {
-    const numRA = candidatos.filter(x => x.tipo === "EMPALME_RA").length;
-    if (numRA > 15) {
-      candidatos = candidatos.filter(x => x.tipo !== "EMPALME_RA" || x.key === searchedKey || x.key === _mapaSelectedKey);
-    }
-  }
 
   const prioridadItem = item => {
     if (item.key === searchedKey) return 0;
@@ -401,11 +515,97 @@ function refrescarMarcadoresMapa() {
     return 4;
   };
 
-  candidatos.sort((a, b) => (prioridadItem(a) - prioridadItem(b)) || (a.dist - b.dist));
+  let visibles = [];
+  let totalAisladoSinFiltro = 0;
 
-  const maxMarkers = zoom >= 18 ? 90 : (zoom >= 16 ? 70 : 65);
-  const visibles = candidatos.slice(0, maxMarkers);
+  if (_nodoAislado) {
+    // MODO AISLADO: exclusividad estricta + 100 % visibilidad permanente (sin recorte por zoom ni maxMarkers)
+    const todosDelNodo = obtenerElementosDeNodoAislado(_nodoAislado.pueblo, _nodoAislado.numNodo);
+    totalAisladoSinFiltro = todosDelNodo.length;
 
+    const filtrados = [];
+    todosDelNodo.forEach(item => {
+      const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
+      const prog = calcularProgresoElementoMapa(item, est);
+      if (_mapaFiltroEstado === "PENDIENTES" && prog.completo) return;
+      filtrados.push({
+        ...item,
+        prog,
+        dist: distanciaMetros(center.lat, center.lng, item.lat, item.lng)
+      });
+    });
+
+    filtrados.sort((a, b) => (prioridadItem(a) - prioridadItem(b)) || (a.dist - b.dist));
+    visibles = filtrados;
+    actualizarPastillaNodoAislado(visibles.length, totalAisladoSinFiltro);
+  } else {
+    const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
+    const vistos = new Map();
+
+    Object.keys(porPueblo).forEach(clave => {
+      const mapa = porPueblo[clave] || {};
+      Object.keys(mapa).forEach(codigo => {
+        const pt = mapa[codigo];
+        if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
+        if (!bounds.contains([pt.lat, pt.lng])) return;
+
+        const puebloReal = resolverPuebloDePuntoDxf(clave, codigo, pt);
+        const k = `${puebloReal}|${codigo}`;
+        const tipo = pt.tipo || "CTO";
+
+        if (zoom <= 15) {
+          const esEspecial = (k === searchedKey) || (k === _mapaSelectedKey);
+          if (!esEspecial && tipo !== "NODO" && tipo !== "EMPALME_RA") return;
+        }
+
+        const dist = distanciaMetros(center.lat, center.lng, pt.lat, pt.lng);
+        if (!vistos.has(k) || esPuebloOficial(clave)) {
+          vistos.set(k, {
+            key: k,
+            pueblo: puebloReal,
+            codigo,
+            lat: pt.lat,
+            lng: pt.lng,
+            tipo,
+            nodo: pt.nodo || "",
+            numNodo: pt.numNodo,
+            emp: pt.emp || "",
+            dist
+          });
+        }
+      });
+    });
+
+    if (_mapaSearchedItem && bounds.contains([_mapaSearchedItem.lat, _mapaSearchedItem.lng]) && !vistos.has(_mapaSearchedItem.key)) {
+      vistos.set(_mapaSearchedItem.key, {
+        ..._mapaSearchedItem,
+        dist: distanciaMetros(center.lat, center.lng, _mapaSearchedItem.lat, _mapaSearchedItem.lng)
+      });
+    }
+
+    let candidatos = Array.from(vistos.values()).map(item => {
+      const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
+      const prog = calcularProgresoElementoMapa(item, est);
+      return { ...item, prog };
+    });
+
+    if (_mapaFiltroEstado === "PENDIENTES") {
+      candidatos = candidatos.filter(x => !x.prog.completo);
+    }
+
+    if (zoom <= 15) {
+      const numRA = candidatos.filter(x => x.tipo === "EMPALME_RA").length;
+      if (numRA > 15) {
+        candidatos = candidatos.filter(x => x.tipo !== "EMPALME_RA" || x.key === searchedKey || x.key === _mapaSelectedKey);
+      }
+    }
+
+    candidatos.sort((a, b) => (prioridadItem(a) - prioridadItem(b)) || (a.dist - b.dist));
+    const maxMarkers = zoom >= 18 ? 90 : (zoom >= 16 ? 70 : 65);
+    visibles = candidatos.slice(0, maxMarkers);
+  }
+
+  // Algoritmo anti-solape de etiquetas/nombres (siempre 100 % activo, incluso con Nodo aislado)
   const placedRects = [];
   const haySolape = (a, b) => !(a.r < b.l || a.l > b.r || a.b < b.t || a.t > b.b);
 
@@ -433,8 +633,7 @@ function refrescarMarcadoresMapa() {
 
   visibles.forEach(item => {
     pueblosVisibles.add(item.pueblo);
-    const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
-    const prog = calcularProgresoElementoMapa(item, est);
+    const prog = item.prog;
     const isSearched = item.key === searchedKey;
     const isSelected = item.key === _mapaSelectedKey;
     const labelVisible = formatearCodigoVisible(item.tipo, item.codigo);
@@ -474,7 +673,7 @@ function refrescarMarcadoresMapa() {
   pueblosVisibles.forEach(p => asegurarRegistroDriveParaMapa(p));
 }
 
-// Ficha inferior ultra-limpia: sin ✕, sin icono, sin metros; emplazamiento completo + X de N fotos
+// ==================== FICHA INFERIOR DEL MAPA (CON 🎯 AISLAR NODO) ====================
 function renderContenidoPopupMapa(item) {
   const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
   const prog = calcularProgresoElementoMapa(item, est);
@@ -483,7 +682,7 @@ function renderContenidoPopupMapa(item) {
   const codVis = formatearCodigoVisible(item.tipo, item.codigo);
   const empPalabra = item.tipo === "CTO" ? etiquetaEmplazamiento(item.emp) : "";
   const countTxt = `${prog.hechas} de ${prog.total} fotos`;
-  const countCls = prog.completo ? "text-emerald-400" : (prog.hechas > 0 ? "text-emerald-300" : "text-zinc-300");
+  const countCls = prog.completo ? "is-ok" : (prog.hechas > 0 ? "is-part" : "");
 
   const grp1Txt = empPalabra ? `${codVis} · ${empPalabra}` : codVis;
   const grp2Txt = `${item.pueblo} · ${countTxt}`;
@@ -525,6 +724,26 @@ function renderContenidoPopupMapa(item) {
         window.iniciarCompletarElemento(item.pueblo, item.codigo, item.tipo, item.lat, item.lng);
       }
     };
+  }
+
+  const btnAislar = document.getElementById("mpBtnAislar");
+  if (btnAislar) {
+    const numNodo = obtenerNumNodoDeItemMapa(item);
+    if (numNodo !== null && item.tipo !== "EMPALME_RA") {
+      const nPad = String(numNodo).padStart(2, "0");
+      const yaEsEsteNodo = Boolean(_nodoAislado && _nodoAislado.pueblo === item.pueblo && _nodoAislado.numNodo === numNodo);
+      btnAislar.style.display = "flex";
+      if (yaEsEsteNodo) {
+        btnAislar.textContent = `✕ Salir de Nodo ${nPad}`;
+        btnAislar.onclick = () => salirAislamientoNodo();
+      } else {
+        btnAislar.textContent = item.tipo === "NODO" ? "🎯 Aislar Nodo" : `🎯 Aislar Nodo ${nPad}`;
+        btnAislar.onclick = () => activarAislamientoNodo(item.pueblo, numNodo);
+      }
+    } else {
+      btnAislar.style.display = "none";
+      btnAislar.onclick = null;
+    }
   }
 }
 
@@ -704,6 +923,7 @@ function buscarElementoEnDiccionarioPorPueblo(codigoBuscado, pueblosFiltro, refL
       lng: pt.lng,
       tipo: pt.tipo || "CTO",
       nodo: pt.nodo || "",
+      numNodo: pt.numNodo,
       emp: pt.emp || "",
       dist: d,
       prioPueblo,
@@ -730,13 +950,26 @@ async function buscarDireccionEnMapa() {
 
     const encontrado = buscarElementoEnDiccionarioPorPueblo(codigo, pueblosFiltro, refLat, refLng);
     if (encontrado) {
+      if (_nodoAislado) {
+        const nEnc = obtenerNumNodoDeItemMapa(encontrado);
+        if (encontrado.pueblo !== _nodoAislado.pueblo || nEnc !== _nodoAislado.numNodo) {
+          salirAislamientoNodo(true);
+        }
+      }
+      if (_mapaFiltroEstado === "PENDIENTES") {
+        const estEnc = obtenerEstadoElementoEnDrive(encontrado.pueblo, encontrado.codigo);
+        if (calcularProgresoElementoMapa(encontrado, estEnc).completo) {
+          cambiarFiltroEstadoMapa("TODAS");
+        }
+      }
+
       _mapaSearchedItem = encontrado;
       _mapaSelectedKey = encontrado.key;
       _mapaSelectedItem = encontrado;
       actualizarBotonLimpiarMapa();
       _leafletMap.setView([encontrado.lat, encontrado.lng], 19, { animate: !FTTH_STATE.liteMode });
       setTimeout(() => {
-        abrirPopupMapaElemento(encontrado);
+        if (FTTH_STATE.tabActual === "mapa") abrirPopupMapaElemento(encontrado);
       }, FTTH_STATE.liteMode ? 40 : 170);
       inp.blur();
       return;
@@ -773,7 +1006,6 @@ async function buscarDireccionEnMapa() {
   }
 }
 
-// Salto directo desde notificación Android o botón 📍 de Listado al elemento exacto en 📍 Mapa
 window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, lngOpt = null) {
   const puebloReal = obtenerPuebloOficialExacto(pueblo) || pueblo;
   const info = normalizarCodigoStrict(codigo);
@@ -790,6 +1022,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
       lng: lngOpt,
       tipo: tipo || (info ? info.tipo : "CTO"),
       nodo: info ? info.nodo : "",
+      numNodo: info ? info.numNodo : null,
       emp: ""
     };
   }
@@ -797,6 +1030,19 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
   if (!item) {
     mostrarToast(`${formatearCodigoVisible(tipo, codFinal)} sin coordenadas en plano`, 3200);
     return false;
+  }
+
+  if (_nodoAislado) {
+    const nItem = obtenerNumNodoDeItemMapa(item);
+    if (item.pueblo !== _nodoAislado.pueblo || nItem !== _nodoAislado.numNodo) {
+      salirAislamientoNodo(true);
+    }
+  }
+  if (_mapaFiltroEstado === "PENDIENTES") {
+    const estItem = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
+    if (calcularProgresoElementoMapa(item, estItem).completo) {
+      cambiarFiltroEstadoMapa("TODAS");
+    }
   }
 
   _mapaSearchedItem = item;
@@ -811,7 +1057,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
   iniciarOMostrarMapa({ lat: item.lat, lng: item.lng }, 19);
 
   setTimeout(() => {
-    if (_leafletMap) {
+    if (_leafletMap && FTTH_STATE.tabActual === "mapa") {
       _leafletMap.invalidateSize();
       _leafletMap.setView([item.lat, item.lng], 19, { animate: false });
       abrirPopupMapaElemento(item);
@@ -821,7 +1067,12 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
   return true;
 };
 
-// ==================== COMPILADOR .DXF STREAMING (INTACTO) ====================
+// ============================================================================
+// FTTH STUDIO PRO v5.6 — MAPA-DXF.JS (PARTE 2 DE 2)
+// Continuación directa de mapa-dxf.js (pegar inmediatamente debajo de Parte 1/2)
+// Compilador .DXF streaming + gestión de planos en Panel Desarrollador
+// ============================================================================
+
 function utm30nToWgs84(easting, northing) {
   const a = 6378137.0;
   const f = 1 / 298.257223563;
@@ -1531,6 +1782,12 @@ async function parsearArchivoDxfStreaming(file, porPuebloSalida, onProgress) {
   };
 }
 
+function setEstadoCompiladorDxf(estadoEl, tonoCls, texto) {
+  if (!estadoEl) return;
+  estadoEl.className = `text-[11.5px] mt-2 font-semibold ${tonoCls}`;
+  estadoEl.textContent = texto;
+}
+
 async function compilarArchivosDxfSeleccionados(event) {
   const files = Array.from(event.target.files || []);
   event.target.value = "";
@@ -1538,7 +1795,7 @@ async function compilarArchivosDxfSeleccionados(event) {
 
   const estadoEl = document.getElementById("estadoCompiladorDxf");
   const descBox = document.getElementById("descartadosDxfBox");
-  estadoEl.style.color = "#38bdf8";
+  setEstadoCompiladorDxf(estadoEl, "ds-accent", "");
   descBox.style.display = "none";
   descBox.innerHTML = "";
 
@@ -1556,9 +1813,9 @@ async function compilarArchivosDxfSeleccionados(event) {
   try {
     for (let fIdx = 0; fIdx < files.length; fIdx++) {
       const file = files[fIdx];
-      estadoEl.textContent = `Analizando (${fIdx + 1}/${files.length}) ${file.name} · 0%...`;
+      setEstadoCompiladorDxf(estadoEl, "ds-accent", `Analizando (${fIdx + 1}/${files.length}) ${file.name} · 0%...`);
       const resFile = await parsearArchivoDxfStreaming(file, porPueblo, pct => {
-        estadoEl.textContent = `Analizando (${fIdx + 1}/${files.length}) ${file.name} · ${pct}%...`;
+        setEstadoCompiladorDxf(estadoEl, "ds-accent", `Analizando (${fIdx + 1}/${files.length}) ${file.name} · ${pct}%...`);
       });
       if (resFile.descartados.length) todosDescartados.push(...resFile.descartados);
       if (resFile.diagnostico) {
@@ -1588,7 +1845,7 @@ async function compilarArchivosDxfSeleccionados(event) {
     const notasDiag = [];
     if (todosDescartados.length > 0) {
       notasDiag.push(
-        `<div class="font-bold text-amber-300 mb-1">⚠️ ${plural(todosDescartados.length, "rotulación descartada", "rotulaciones descartadas")}:</div>` +
+        `<div class="font-bold ds-amber-soft mb-1">⚠️ ${plural(todosDescartados.length, "rotulación descartada", "rotulaciones descartadas")}:</div>` +
         todosDescartados.slice(0, 60).map(d => `<div>• ${escapeHtml(d)}</div>`).join("")
       );
     }
@@ -1596,7 +1853,7 @@ async function compilarArchivosDxfSeleccionados(event) {
       const faltan = totalCtos - totalConEmp;
       const muestraB = Array.from(diagBloquesSinEmp).slice(0, 10);
       notasDiag.push(
-        `<div class="font-bold text-sky-300 mt-1">ℹ️ ${faltan} CTOs sin letra · Bloques cercanos:</div>` +
+        `<div class="font-bold ds-accent-soft mt-1">ℹ️ ${faltan} CTOs sin letra · Bloques cercanos:</div>` +
         muestraB.map(b => `<div>• ${escapeHtml(b)}</div>`).join("")
       );
     }
@@ -1606,19 +1863,22 @@ async function compilarArchivosDxfSeleccionados(event) {
     }
 
     if (totalValidos === 0) {
-      estadoEl.style.color = "#f87171";
       let detalle = "";
       if (diagTextos === 0) {
         detalle = " (0 textos en ENTITIES).";
       } else if (diagFuera > 0) {
         detalle = ` (${diagTextos} textos leídos, ${diagFuera} fuera de UTM 30N; ej. ${diagMuestra || "coordenadas locales"}).`;
       }
-      estadoEl.textContent = "Sin elementos válidos en UTM 30N" + detalle;
+      setEstadoCompiladorDxf(estadoEl, "ds-red", "Sin elementos válidos en UTM 30N" + detalle);
       return;
     }
 
     const numPueblos = Object.keys(porPueblo).length;
-    estadoEl.textContent = `Guardando ${plural(totalValidos, "elemento", "elementos")} en ${plural(numPueblos, "pueblo", "pueblos")}...`;
+    setEstadoCompiladorDxf(
+      estadoEl,
+      "ds-accent",
+      `Guardando ${plural(totalValidos, "elemento", "elementos")} en ${plural(numPueblos, "pueblo", "pueblos")}...`
+    );
 
     const res = await apiPost({
       action: "guardarDiccionarioGpsMasivo",
@@ -1633,15 +1893,17 @@ async function compilarArchivosDxfSeleccionados(event) {
 
     FTTH_STATE.diccionarioGps.actualizado = null;
     await cargarDiccionarioGpsDesdeServidor(true);
-    estadoEl.style.color = "#34d399";
     const sufEmp = totalCtos > 0
       ? ` (${totalConEmp}/${totalCtos} CTOs · F:${conteoEmp.F} R:${conteoEmp.R} A:${conteoEmp.A} P:${conteoEmp.P} G:${conteoEmp.G} T:${conteoEmp.T})`
       : "";
-    estadoEl.textContent = `✅ Guardados ${res.totalGuardados} elementos${sufEmp} en: ${Object.keys(porPueblo).sort().join(", ")}.`;
+    setEstadoCompiladorDxf(
+      estadoEl,
+      "ds-green",
+      `✅ Guardados ${res.totalGuardados} elementos${sufEmp} en: ${Object.keys(porPueblo).sort().join(", ")}.`
+    );
     mostrarToast(`Planos actualizados (${plural(res.totalGuardados, "punto", "puntos")})`);
   } catch (err) {
-    estadoEl.style.color = "#f87171";
-    estadoEl.textContent = "❌ Error: " + (err.message || err);
+    setEstadoCompiladorDxf(estadoEl, "ds-red", "❌ Error: " + (err.message || err));
   }
 }
 
