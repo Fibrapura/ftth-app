@@ -1,9 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.5 — CORE.JS (COMPLETO)
-// Fix definitivo doble toque Zoom, detector borrosas calibrado 160x160
-// (anti-falsos positivos en arquetas/garajes), cierre global captura para
-// #dotsFloatMenu y #vistaSelectorFloatMenu, cierre limpio #sharedPhotosModal
-// en handleAndroidBack, Ajustes dev plegado, GPS fino 5s
+// FTTH STUDIO PRO v5.6 — CORE.JS (PARTE 1 DE 2)
+// Estado global, Modo Ligero, utilidades, Icono Diseño 3, parser estricto,
+// catálogo de pueblos, IndexedDB seguro iOS (LRU 300 debounced), API y PIN
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
@@ -49,7 +47,7 @@ window.FTTH_STATE = {
   pin: localStorage.getItem("ftth_pin") || "",
   pinAdminTemp: "",
   scriptUrl: localStorage.getItem("ftth_script_url") || DEFAULT_EXEC_URL,
-  tabActual: "caja",
+  tabActual: "cajas",
   liteMode: false,
   pueblosCatalogo: [...CATALOGO_PUEBLOS_BASE],
   diccionarioGps: { actualizado: null, porPueblo: {} },
@@ -97,7 +95,7 @@ window.FTTH_STATE = {
   online: navigator.onLine
 };
 
-// ==================== ⚡ MODO LIGERO (AUTODETECCIÓN + INTERRUPTOR MANUAL) ====================
+// ==================== ⚡ MODO LIGERO ====================
 function detectarDispositivoBasico() {
   try {
     const cores = Number(navigator.hardwareConcurrency || 0);
@@ -136,7 +134,7 @@ function toggleModoLigeroUsuario(checked) {
   mostrarToast(checked ? "⚡ Modo ligero activado" : "Modo visual completo activado", 2000);
 }
 
-// ==================== UTILIDADES GENERALES Y MODALES SEGUROS ====================
+// ==================== UTILIDADES GENERALES, DISEÑO 3 Y MODALES ====================
 function normTexto(str) {
   return String(str || "")
     .trim()
@@ -165,6 +163,10 @@ function textoFaltanVistas(faltanArr) {
   return arr.length === 1 ? `Falta: ${arr[0]}` : `Faltan: ${arr.join(", ")}`;
 }
 
+function esElementoConPotencia(tipo) {
+  return String(tipo || "CTO").trim().toUpperCase() === "CTO";
+}
+
 function etiquetaEmplazamiento(emp) {
   const k = String(emp || "").trim().toUpperCase();
   if (k === "A") return "Arqueta";
@@ -174,6 +176,36 @@ function etiquetaEmplazamiento(emp) {
   if (k === "G") return "Garaje";
   if (k === "T") return "Tejado";
   return "";
+}
+
+function construirIconoDiseno3Html(tipo, prog, opts = {}) {
+  const t = String(tipo || "CTO").toUpperCase();
+  const shapeClass = (t === "CTO") ? "shape-circle" : "shape-square";
+  const sizeClass = opts.small ? " size-sm" : "";
+
+  const hechas = Math.max(0, Number(prog && prog.hechas) || 0);
+  const total = Math.max(1, Number(prog && prog.total) || (t === "CTO" ? 4 : 2));
+  const completo = Boolean((prog && prog.completo) || hechas >= total);
+
+  let progClass = "prog-zero";
+  let progStyle = "";
+  if (completo) {
+    progClass = "prog-full";
+  } else if (hechas > 0) {
+    progClass = "prog-part";
+    const deg = Math.max(24, Math.min(345, Math.round((hechas / total) * 360)));
+    progStyle = ` style="--prog-deg:${deg}deg;"`;
+  }
+
+  let letra = "";
+  if (t === "NODO") letra = "N";
+  else if (t === "EMPALME_RD" || t === "EMPALME_RA") letra = "E";
+  else if (opts.emp) {
+    const eUp = String(opts.emp).trim().toUpperCase();
+    if (["A", "F", "R", "P", "G", "T"].includes(eUp)) letra = eUp;
+  }
+
+  return `<span class="d3-icon${sizeClass} ${shapeClass} ${progClass}"${progStyle}><span class="d3-icon-core">${escapeHtml(letra)}</span></span>`;
 }
 
 function generarUid(prefijo) {
@@ -208,7 +240,6 @@ function mostrarToast(msg, ms = 2600) {
   _toastTimer = setTimeout(() => { el.style.display = "none"; }, ms);
 }
 
-// Háptica diferenciada: toque limpio corto vs doble pulso corto para alertas
 function vibrarCorto(ms = 24) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
 }
@@ -217,7 +248,16 @@ function vibrarAlerta() {
   try { if (navigator.vibrate) navigator.vibrate([38, 65, 38]); } catch (_) {}
 }
 
-// ==================== CONVERSIÓN BINARIA / BASE64 (SIN FILEREADER EN iOS) ====================
+function obtenerVarCss(nombre, fallback = "") {
+  try {
+    const val = getComputedStyle(document.documentElement).getPropertyValue(nombre);
+    return (val && val.trim()) || fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+// ==================== CONVERSIÓN BINARIA / BASE64 ====================
 function base64ToBytes(b64) {
   const clean = String(b64 || "").replace(/^data:[^;]+;base64,/, "");
   const bin = atob(clean);
@@ -260,7 +300,7 @@ async function blobToBase64(blob) {
   });
 }
 
-// ==================== PARSER FLEXIBLE SEGURO Y FORMATO VISUAL ====================
+// ==================== PARSER ESTRICTO Y FORMATO VISUAL ====================
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const limpio = String(raw)
@@ -455,10 +495,12 @@ function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
-// ==================== INDEXEDDB SEGURO iOS SAFARI (Uint8Array + FALLBACK BLOB) ====================
+// ==================== INDEXEDDB SEGURO iOS + LRU 300 MINIATURAS DRIVE ====================
 const IDB_NAME = "FTTH_STUDIO_DB_V3";
 const IDB_VERSION = 1;
+const DRIVE_THUMBS_LRU_MAX = 300;
 let _idbPromise = null;
+let _driveThumbsPurgeTimer = null;
 
 function idbInit() {
   if (_idbPromise) return _idbPromise;
@@ -589,24 +631,34 @@ async function idbGetImageBase64(blobId) {
 async function idbGetDriveThumbLRU(fileId) {
   const val = await idbGet("drive_thumbs", fileId);
   if (!val) return "";
+  const now = Date.now();
   if (typeof val === "string") {
-    idbSet("drive_thumbs", fileId, { data: val, ts: Date.now() });
+    idbSet("drive_thumbs", fileId, { data: val, ts: now });
     return val;
   }
   if (val && typeof val.data === "string") {
-    idbSet("drive_thumbs", fileId, { data: val.data, ts: Date.now() });
+    if (!val.ts || (now - val.ts) > 60000) {
+      idbSet("drive_thumbs", fileId, { data: val.data, ts: now });
+    }
     return val.data;
   }
   return "";
 }
 
+function idbProgramarPurgaDriveThumbs(maxItems = DRIVE_THUMBS_LRU_MAX) {
+  clearTimeout(_driveThumbsPurgeTimer);
+  _driveThumbsPurgeTimer = setTimeout(() => {
+    idbPurgarDriveThumbsSiExcede(maxItems);
+  }, 2500);
+}
+
 async function idbSetDriveThumbLRU(fileId, base64Data) {
   if (!fileId || !base64Data) return;
   await idbSet("drive_thumbs", fileId, { data: base64Data, ts: Date.now() });
-  idbPurgarDriveThumbsSiExcede(150);
+  idbProgramarPurgaDriveThumbs(DRIVE_THUMBS_LRU_MAX);
 }
 
-async function idbPurgarDriveThumbsSiExcede(maxItems = 150) {
+async function idbPurgarDriveThumbsSiExcede(maxItems = DRIVE_THUMBS_LRU_MAX) {
   try {
     const db = await idbInit();
     const tx = db.transaction("drive_thumbs", "readwrite");
@@ -638,6 +690,22 @@ async function idbLimpiarBlobsHuerfanos(idsActivosSet) {
     keysReq.onsuccess = () => {
       (keysReq.result || []).forEach(k => {
         if (!idsActivosSet.has(k)) store.delete(k);
+      });
+    };
+  } catch (_) {}
+}
+
+async function idbPurgarRawBlobsHuerfanos(rawActivosSet) {
+  try {
+    const db = await idbInit();
+    const tx = db.transaction("blobs", "readwrite");
+    const store = tx.objectStore("blobs");
+    const keysReq = store.getAllKeys();
+    keysReq.onsuccess = () => {
+      (keysReq.result || []).forEach(k => {
+        if (String(k).startsWith("raw_") && (!rawActivosSet || !rawActivosSet.has(k))) {
+          store.delete(k);
+        }
       });
     };
   } catch (_) {}
@@ -716,14 +784,15 @@ async function apiPost(payloadObj, timeoutMs = 55000) {
   }
 }
 
-// ==================== PIN EQUIPO Y PUERTA DESARROLLADOR (PLEGADA POR DEFECTO) ====================
+// ==================== PIN EQUIPO Y PUERTA DESARROLLADOR ====================
 function actualizarBadgeConexion(texto, ok) {
   const el = document.getElementById("badgeEstadoConexion");
   const dot = document.getElementById("dotEstadoConexion");
-  if (dot) dot.style.backgroundColor = ok ? "#34d399" : "#fbbf24";
+  if (dot) dot.classList.toggle("is-offline", !ok);
   if (el) {
     el.textContent = ok ? "Ajustes" : (texto || "Sin red");
-    el.style.color = ok ? "#f4f4f5" : "#fbbf24";
+    el.classList.toggle("ds-amber", !ok);
+    el.classList.toggle("ds-soft", Boolean(ok));
   }
 }
 
@@ -886,7 +955,24 @@ async function forzarRecargaPWA() {
   window.location.reload(true);
 }
 
-// ==================== EXIF (GPS + GPSHPositioningError + FECHA) Y BORROSAS CALIBRADAS 160x160 ====================
+// ============================================================================
+// FTTH STUDIO PRO v5.6 — CORE.JS (PARTE 2 DE 2)
+// Continuación directa de core.js (pegar inmediatamente debajo de Parte 1/2)
+// EXIF, compresión diferenciada + techo 700 KB Panorámica, GPS fino, menús,
+// visor Zoom y navegación Atrás coordinada con Mapa aislado y Listado
+// ============================================================================
+
+const PANORAMICA_MAX_DIM = 2560;
+const PANORAMICA_INIT_Q = 0.88;
+const PANORAMICA_MAX_BYTES = 700 * 1024;
+const ESTANDAR_MAX_DIM = 1600;
+const ESTANDAR_Q = 0.79;
+const GEMINI_LIGHT_DIM = 800;
+const GEMINI_LIGHT_Q = 0.65;
+const GEMINI_HD_DIM = 1280;
+const GEMINI_HD_Q = 0.78;
+
+// ==================== EXIF (GPS + GPSHPositioningError + FECHA) Y BORROSAS 160x160 ====================
 function parsearFechaExifAscii(str) {
   const m = String(str || "").trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if (!m) return null;
@@ -1080,7 +1166,6 @@ async function leerExifFoto(file) {
   return { lat, lng, gpsAcc, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "", fileSize: file.size || 0 };
 }
 
-// Detector offline de borrosas calibrado (160x160, <15 ms) con protección anti-falsos positivos en escenas oscuras/lisas
 function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
   let blurScore = 999;
   let esBorrosa = false;
@@ -1124,9 +1209,6 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
     const meanLap = sumLap / n;
     blurScore = Math.max(0, (sumLapSq / n) - (meanLap * meanLap));
 
-    // Calibración realista:
-    // - Si la foto es muy oscura o muy lisa (interior arqueta/garaje oscuro), evitar falsos positivos
-    // - En escenas con luz y contraste normal, fotos movidas caen claramente bajo el umbral
     const escenaOscuraOLisa = meanLuma < 40 || stdLuma < 22;
     if (escenaOscuraOLisa) {
       esBorrosa = blurScore < 26;
@@ -1195,72 +1277,148 @@ async function decodificarImagen(fileOrBlob) {
   });
 }
 
-async function comprimirImagenDoble(fileOrBlob) {
+function codificarCanvasJpegConTecho(canvas, qualityInit, maxBytes) {
+  const pasos = maxBytes > 0
+    ? [qualityInit, Math.max(0.62, qualityInit - 0.06), Math.max(0.58, qualityInit - 0.12), Math.max(0.52, qualityInit - 0.18), 0.48]
+    : [qualityInit];
+
+  let bestBytes = null;
+  let bestB64 = "";
+  let qUsada = qualityInit;
+
+  for (let i = 0; i < pasos.length; i++) {
+    const q = Number(pasos[i].toFixed(2));
+    const dataUrl = canvas.toDataURL("image/jpeg", q);
+    const b64 = dataUrl.split(",")[1] || "";
+    const bytes = base64ToBytes(b64);
+    bestBytes = bytes;
+    bestB64 = b64;
+    qUsada = q;
+    if (!maxBytes || bytes.byteLength <= maxBytes) break;
+  }
+
+  return {
+    bytes: bestBytes,
+    base64: bestB64,
+    blob: new Blob([bestBytes], { type: "image/jpeg" }),
+    quality: qUsada
+  };
+}
+
+function renderizarCanvasEscalado(source, srcW, srcH, maxDim, mejorarContraste = false) {
+  const maxSrc = Math.max(srcW, srcH) || 1;
+  const ratio = Math.min(1, maxDim / maxSrc);
+  const w = Math.max(1, Math.round(srcW * ratio));
+  const h = Math.max(1, Math.round(srcH * ratio));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (mejorarContraste) aplicarFiltroCanvasSeguro(ctx, "contrast(1.14) saturate(1.05)");
+  ctx.drawImage(source, 0, 0, w, h);
+  return { canvas, width: w, height: h };
+}
+
+async function comprimirPerfilFinal(fileOrBlob, vista) {
+  const esPano = normTexto(vista || "").includes("panoram");
+  const maxDim = esPano ? PANORAMICA_MAX_DIM : ESTANDAR_MAX_DIM;
+  const qInit = esPano ? PANORAMICA_INIT_Q : ESTANDAR_Q;
+  const techoBytes = esPano ? PANORAMICA_MAX_BYTES : 0;
+
   const dec = await decodificarImagen(fileOrBlob);
   try {
-    const srcW = dec.width;
-    const srcH = dec.height;
-    const maxSrc = Math.max(srcW, srcH) || 1;
-
-    const rDrive = Math.min(1, 1280 / maxSrc);
-    const wD = Math.max(1, Math.round(srcW * rDrive));
-    const hD = Math.max(1, Math.round(srcH * rDrive));
-    const cDrive = document.createElement("canvas");
-    cDrive.width = wD;
-    cDrive.height = hD;
-    const ctxD = cDrive.getContext("2d");
-    ctxD.drawImage(dec.source, 0, 0, wD, hD);
-
-    const analisis = analizarNitidezYHuellaCanvas(cDrive, wD, hD);
-
-    const rOcr = Math.min(1, 720 / Math.max(wD, hD));
-    const wO = Math.max(1, Math.round(wD * rOcr));
-    const hO = Math.max(1, Math.round(hD * rOcr));
-    const cOcr = document.createElement("canvas");
-    cOcr.width = wO;
-    cOcr.height = hO;
-    const ctxO = cOcr.getContext("2d");
-    aplicarFiltroCanvasSeguro(ctxO, "contrast(1.14) saturate(1.05)");
-    ctxO.drawImage(cDrive, 0, 0, wO, hO);
-    const ocrBase64 = cOcr.toDataURL("image/jpeg", 0.68).split(",")[1] || "";
-
-    const driveDataUrl = cDrive.toDataURL("image/jpeg", 0.72);
-    const driveB64 = driveDataUrl.split(",")[1] || "";
-    const bytes = base64ToBytes(driveB64);
-    const blob = new Blob([bytes], { type: "image/jpeg" });
-
+    const { canvas, width, height } = renderizarCanvasEscalado(dec.source, dec.width, dec.height, maxDim, false);
+    const enc = codificarCanvasJpegConTecho(canvas, qInit, techoBytes);
     return {
-      blob,
-      bytes,
-      ocrBase64,
-      blurScore: analisis.blurScore,
-      esBorrosa: analisis.esBorrosa,
-      dHash: analisis.dHash,
-      width: wD,
-      height: hD
+      blob: enc.blob,
+      bytes: enc.bytes,
+      base64: enc.base64,
+      width,
+      height,
+      perfil: esPano ? "PANORAMICA" : "ESTANDAR"
     };
   } finally {
     dec.cleanup();
   }
 }
 
-async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejorarContraste = false) {
+async function comprimirParaGemini(fileOrBlob, esAltaPrecision = false) {
+  const maxDim = esAltaPrecision ? GEMINI_HD_DIM : GEMINI_LIGHT_DIM;
+  const q = esAltaPrecision ? GEMINI_HD_Q : GEMINI_LIGHT_Q;
   const dec = await decodificarImagen(fileOrBlob);
   try {
-    let w = dec.width;
-    let h = dec.height;
-    const ratio = Math.min(1, maxDim / Math.max(w, h));
-    w = Math.max(1, Math.round(w * ratio));
-    h = Math.max(1, Math.round(h * ratio));
+    const { canvas, width, height } = renderizarCanvasEscalado(dec.source, dec.width, dec.height, maxDim, true);
+    const dataUrl = canvas.toDataURL("image/jpeg", q);
+    const base64 = dataUrl.split(",")[1] || "";
+    return { base64, width, height };
+  } finally {
+    dec.cleanup();
+  }
+}
 
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (mejorarContraste) aplicarFiltroCanvasSeguro(ctx, "contrast(1.16) saturate(1.06)");
-    ctx.drawImage(dec.source, 0, 0, w, h);
+async function prepararImagenEntrada(fileOrBlob, vistaFija = "") {
+  const dec = await decodificarImagen(fileOrBlob);
+  try {
+    const esVistaFija = Boolean(vistaFija);
+    const esPanoFija = esVistaFija && normTexto(vistaFija).includes("panoram");
+    const esPotFija = esVistaFija && normTexto(vistaFija).includes("potencia");
 
-    const analisis = mejorarContraste ? { blurScore: 999, esBorrosa: false, dHash: "" } : analizarNitidezYHuellaCanvas(canvas, w, h);
+    const analisis = analizarNitidezYHuellaCanvas(dec.source, dec.width, dec.height);
+
+    let ocrBase64 = "";
+    if (!esPanoFija) {
+      const oDim = esPotFija ? GEMINI_HD_DIM : GEMINI_LIGHT_DIM;
+      const oQ = esPotFija ? GEMINI_HD_Q : GEMINI_LIGHT_Q;
+      const cOcr = renderizarCanvasEscalado(dec.source, dec.width, dec.height, oDim, true);
+      ocrBase64 = cOcr.canvas.toDataURL("image/jpeg", oQ).split(",")[1] || "";
+    }
+
+    if (esVistaFija) {
+      const maxDim = esPanoFija ? PANORAMICA_MAX_DIM : ESTANDAR_MAX_DIM;
+      const qInit = esPanoFija ? PANORAMICA_INIT_Q : ESTANDAR_Q;
+      const techo = esPanoFija ? PANORAMICA_MAX_BYTES : 0;
+      const cFin = renderizarCanvasEscalado(dec.source, dec.width, dec.height, maxDim, false);
+      const enc = codificarCanvasJpegConTecho(cFin.canvas, qInit, techo);
+
+      return {
+        blob: enc.blob,
+        bytes: enc.bytes,
+        ocrBase64,
+        blurScore: analisis.blurScore,
+        esBorrosa: analisis.esBorrosa,
+        dHash: analisis.dHash,
+        width: cFin.width,
+        height: cFin.height,
+        perfilFinal: esPanoFija ? "PANORAMICA" : "ESTANDAR",
+        necesitaRawTemporal: false
+      };
+    }
+
+    const cPrev = renderizarCanvasEscalado(dec.source, dec.width, dec.height, 960, false);
+    const encPrev = codificarCanvasJpegConTecho(cPrev.canvas, 0.72, 0);
+
+    return {
+      blob: encPrev.blob,
+      bytes: encPrev.bytes,
+      ocrBase64,
+      blurScore: analisis.blurScore,
+      esBorrosa: analisis.esBorrosa,
+      dHash: analisis.dHash,
+      width: dec.width,
+      height: dec.height,
+      perfilFinal: "",
+      necesitaRawTemporal: true
+    };
+  } finally {
+    dec.cleanup();
+  }
+}
+
+async function comprimirImagen(fileOrBlob, maxDim = ESTANDAR_MAX_DIM, quality = ESTANDAR_Q, mejorarContraste = false) {
+  const dec = await decodificarImagen(fileOrBlob);
+  try {
+    const { canvas, width, height } = renderizarCanvasEscalado(dec.source, dec.width, dec.height, maxDim, mejorarContraste);
+    const analisis = mejorarContraste ? { blurScore: 999, esBorrosa: false, dHash: "" } : analizarNitidezYHuellaCanvas(canvas, width, height);
     const dataUrl = canvas.toDataURL("image/jpeg", quality);
     const base64 = dataUrl.split(",")[1] || "";
     const bytes = base64ToBytes(base64);
@@ -1271,8 +1429,8 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
       bytes,
       base64,
       dataUrl,
-      width: w,
-      height: h,
+      width,
+      height,
       blurScore: analisis.blurScore,
       esBorrosa: analisis.esBorrosa,
       dHash: analisis.dHash
@@ -1282,7 +1440,7 @@ async function comprimirImagen(fileOrBlob, maxDim = 1280, quality = 0.72, mejora
   }
 }
 
-// ==================== GPS DE ALTA PRECISIÓN GLOBAL (BÚFER 5s <=25m + CONGELADO PRE-CÁMARA) ====================
+// ==================== GPS DE ALTA PRECISIÓN GLOBAL ====================
 function distanciaMetros(lat1, lng1, lat2, lng2) {
   const R = 6371000;
   const toRad = d => (d * Math.PI) / 180;
@@ -1392,7 +1550,7 @@ function aplicarPosicionGpsVivo(pos, esAltaPrecision) {
 function debeMantenerGpsAltaPrecision() {
   if (document.hidden || _gpsPermisoDenegado) return false;
   if (Date.now() < _gpsForzadoCamaraHasta) return true;
-  return FTTH_STATE.tabActual === "caja" || FTTH_STATE.tabActual === "mapa";
+  return FTTH_STATE.tabActual === "cajas" || FTTH_STATE.tabActual === "mapa";
 }
 
 function pausarGpsVivo() {
@@ -1570,7 +1728,7 @@ function buscarPuebloYCercanosPorGps(lat, lng) {
   return mejor;
 }
 
-// ==================== MENÚ JERÁRQUICO DE PUEBLOS Y CIERRE EXTERIOR UNIVERSAL (FASE CAPTURA) ====================
+// ==================== MENÚ JERÁRQUICO DE PUEBLOS Y CIERRE UNIVERSAL ====================
 function abrirMenuPueblo(event, menuId, contexto) {
   if (event) event.stopPropagation();
   cerrarFlotantes(menuId);
@@ -1598,7 +1756,7 @@ function renderizarProvinciasEnMenu(menu, contexto) {
     if (!porProv[prov] || !porProv[prov].length) return;
     const row = document.createElement("div");
     row.className = "dd-item";
-    row.innerHTML = `<span>📍 ${escapeHtml(prov)}</span><span class="text-zinc-500 text-[11px]">${porProv[prov].length} ›</span>`;
+    row.innerHTML = `<span>📍 ${escapeHtml(prov)}</span><span class="ds-muted text-[11px]">${porProv[prov].length} ›</span>`;
     row.onclick = ev => {
       ev.stopPropagation();
       renderizarPueblosEnMenu(menu, prov, porProv[prov].sort((a, b) => a.localeCompare(b)), contexto);
@@ -1663,14 +1821,13 @@ function cerrarFlotantes(exceptMenuId) {
   }
 }
 
-// Fase captura: garantiza cierre al tocar fuera INCLUSO dentro de .modal-box con stopPropagation()
 document.addEventListener("pointerdown", e => {
   if (window.__ftthWheelJustInteracted) return;
   const t = e.target;
   if (!t || typeof t.closest !== "function") return;
 
   const dm = document.getElementById("dotsFloatMenu");
-  if (dm && dm.style.display === "block" && !t.closest("#dotsFloatMenu, .dots-btn")) {
+  if (dm && dm.style.display === "block" && !t.closest("#dotsFloatMenu, .dots-btn, .btn-card-menu, .btn-new-box-top, .orphan-tile-btn")) {
     if (typeof window.cerrarMenuDotsFlotante === "function") window.cerrarMenuDotsFlotante();
     else dm.style.display = "none";
   }
@@ -1687,7 +1844,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   if (t && typeof t.closest === "function") {
     if (t.closest(".zoom-dots-btn, .zoom-dots-menu")) return;
-    if (t.closest(".wheel-drawer, .custom-dd-menu, #dotsFloatMenu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, .dots-btn")) {
+    if (t.closest(".wheel-drawer, .custom-dd-menu, #dotsFloatMenu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, .dots-btn, .btn-card-menu, .btn-new-box-top")) {
       return;
     }
   }
@@ -1695,7 +1852,7 @@ document.addEventListener("click", e => {
   cerrarFlotantes();
 });
 
-// ==================== VISOR ZOOM CARRUSEL PEGADO AL DEDO + FIX DEFINITIVO DOBLE TOQUE ====================
+// ==================== VISOR ZOOM CARRUSEL FOCAL ====================
 function cerrarMenuZoom() {
   const menu = document.getElementById("zoomDotsMenu");
   if (menu) menu.style.display = "none";
@@ -1809,7 +1966,7 @@ function iniciarEventosZoomUniversal() {
 
   vp.addEventListener("click", e => {
     if (z.menuOpen) { cerrarMenuZoom(); return; }
-    if (z.justDragged || (Date.now() - z.lastTouchEndTs) < 350 && e.target === img) {
+    if (z.justDragged || ((Date.now() - z.lastTouchEndTs) < 350 && e.target === img)) {
       z.justDragged = false;
       return;
     }
@@ -1826,7 +1983,6 @@ function iniciarEventosZoomUniversal() {
     aplicarZoomFocalEnPunto(z.scale * factor, e.clientX, e.clientY, false);
   }, { passive: false });
 
-  // Doble clic SOLO para ratón/PC (ignora el dblclick sintético tras eventos táctiles)
   img.addEventListener("dblclick", e => {
     e.preventDefault();
     e.stopPropagation();
@@ -2007,9 +2163,7 @@ function iniciarEventosZoomUniversal() {
         if (z.scale <= 1.04) resetZoomView(true);
       }
 
-      if (z.panning) {
-        z.panning = false;
-      }
+      if (z.panning) z.panning = false;
 
       if (z.swiping) {
         z.swiping = false;
@@ -2027,7 +2181,6 @@ function iniciarEventosZoomUniversal() {
         }
       }
 
-      // Doble toque táctil limpio en touchend (evita conflicto con dblclick sintético)
       if (fueToqueLimpio && z.tapOnImg && e.changedTouches && e.changedTouches.length > 0) {
         const ct = e.changedTouches[0];
         const mov = Math.hypot(ct.clientX - z.tapStartX, ct.clientY - z.tapStartY);
@@ -2149,7 +2302,7 @@ function renderZoomActual() {
       dotsMenu.innerHTML = "";
       actions.forEach(act => {
         const div = document.createElement("div");
-        if (act.danger) div.className = "!text-red-400";
+        if (act.danger) div.className = "is-danger";
         div.textContent = act.label;
         div.addEventListener("pointerdown", ev => ev.stopPropagation());
         div.addEventListener("touchstart", ev => ev.stopPropagation(), { passive: true });
@@ -2235,7 +2388,7 @@ document.addEventListener("keydown", e => {
   }
 });
 
-// ==================== NAVEGACIÓN ATRÁS REAL ====================
+// ==================== NAVEGACIÓN ATRÁS REAL (100 % COMPATIBLE APK v5.5) ====================
 function registrarPasoHistorialNavegador() {
   try {
     if (window.history && typeof window.history.pushState === "function") {
@@ -2278,13 +2431,6 @@ window.handleAndroidBack = function (desdePopstate) {
     return "HANDLED";
   }
 
-  const sharedEl = document.getElementById("sharedPhotosModal");
-  if (sharedEl && sharedEl.style.display === "flex") {
-    if (typeof window.cancelarFotosCompartidas === "function") window.cancelarFotosCompartidas();
-    else sharedEl.style.display = "none";
-    return "HANDLED";
-  }
-
   const moverEl = document.getElementById("moverFotoModal");
   if (moverEl && moverEl.style.display === "flex") {
     if (typeof window.cerrarModalMover === "function") window.cerrarModalMover();
@@ -2306,11 +2452,17 @@ window.handleAndroidBack = function (desdePopstate) {
     }
   }
 
-  const mp = document.getElementById("mapaPopupElemento");
-  if (FTTH_STATE.tabActual === "mapa" && mp && mp.style.display === "block") {
-    if (typeof cerrarPopupMapa === "function") cerrarPopupMapa();
-    else mp.style.display = "none";
-    return "HANDLED";
+  if (FTTH_STATE.tabActual === "mapa") {
+    const mp = document.getElementById("mapaPopupElemento");
+    if (mp && mp.style.display === "block") {
+      if (typeof cerrarPopupMapa === "function") cerrarPopupMapa();
+      else mp.style.display = "none";
+      return "HANDLED";
+    }
+    if (typeof window.estaNodoAisladoMapa === "function" && window.estaNodoAisladoMapa()) {
+      if (typeof window.salirAislamientoNodo === "function") window.salirAislamientoNodo();
+      return "HANDLED";
+    }
   }
 
   if (typeof window.hayRuletaAbierta === "function" && window.hayRuletaAbierta()) {
@@ -2328,7 +2480,7 @@ window.handleAndroidBack = function (desdePopstate) {
   return "EXIT";
 };
 
-// ==================== CONEXIÓN Y SERVICE WORKER (AVISO DE ACTUALIZACIÓN) ====================
+// ==================== CONEXIÓN Y SERVICE WORKER ====================
 window.addEventListener("online", () => {
   FTTH_STATE.online = true;
   actualizarBadgeConexion("Ajustes", true);
