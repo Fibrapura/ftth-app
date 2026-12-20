@@ -1,19 +1,19 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.5 — SW.JS
+// FTTH STUDIO PRO v5.6 — SW.JS
 // Stale-While-Revalidate instantáneo (offline en RITI/garajes)
 // NUNCA cachea /exec, teselas de mapas ni /__ftth_shared__/ · Avisa nuevas versiones
 // ============================================================================
-const CACHE_NAME = "ftth-studio-v55";
-const CDN_CACHE = "ftth-studio-cdn-v55";
+const CACHE_NAME = "ftth-studio-v56";
+const CDN_CACHE = "ftth-studio-cdn-v56";
 
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css?v=5.5",
-  "./core.js?v=5.5",
-  "./ruleta.js?v=5.5",
-  "./mapa-dxf.js?v=5.5",
-  "./app.js?v=5.5",
+  "./styles.css?v=5.6",
+  "./core.js?v=5.6",
+  "./ruleta.js?v=5.6",
+  "./mapa-dxf.js?v=5.6",
+  "./app.js?v=5.6",
   "./manifest.json",
   "./icon.svg"
 ];
@@ -44,7 +44,7 @@ self.addEventListener("activate", e => {
     await self.clients.claim();
     if (hadOld) {
       const clients = await self.clients.matchAll({ type: "window" });
-      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "5.5" }));
+      clients.forEach(c => c.postMessage({ type: "FTTH_SW_UPDATED", version: "5.6" }));
     }
   })());
 });
