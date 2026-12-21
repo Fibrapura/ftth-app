@@ -1,8 +1,10 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6 — MAPA-DXF.JS (PARTE 1 DE 2)
-// Marcadores Diseño 3, 🎯 Aislar Nodo con visibilidad permanente y anti-solape,
-// filtro Todas/Pendientes, ficha limpia y salto desde Listado/Notificación
+// FTTH STUDIO PRO v5.6.1 — MAPA-DXF.JS (PARTE 1 DE 2)
+// Marcadores Diseño 3, sincronización Drive con TTL 90s y limpieza de borrados,
+// 🎯 Aislar Nodo con visibilidad permanente y anti-solape, filtro Todas/Pendientes
 // ============================================================================
+
+const DRIVE_REG_TTL_MAPA_MS = 90000;
 
 let _leafletMap = null;
 let _capaSatelite = null;
@@ -195,7 +197,7 @@ function activarAislamientoNodo(pueblo, numNodo) {
   };
 
   cerrarPopupMapa();
-  asegurarRegistroDriveParaMapa(pueblo);
+  asegurarRegistroDriveParaMapa(pueblo, false);
   actualizarPastillaNodoAislado(null, elementos.length);
 
   if (_leafletMap) {
@@ -414,29 +416,60 @@ function obtenerEstadoElementoEnDrive(pueblo, codigo) {
   return reg.elementos[codigo] || null;
 }
 
-async function asegurarRegistroDriveParaMapa(pueblo) {
+// Reconciliación real con Drive usando TTL de 90 s (sobrescribe elementos por completo, eliminando borrados manuales)
+async function asegurarRegistroDriveParaMapa(pueblo, forzarRemoto = false) {
   if (!pueblo || !FTTH_STATE.pin) return;
-  if (FTTH_STATE.registrosDrivePorPueblo[pueblo] || _pueblosDriveCargandoSet.has(pueblo)) return;
+  if (_pueblosDriveCargandoSet.has(pueblo)) return;
+
+  const ahora = Date.now();
+  const lastFetch = Number((FTTH_STATE.registrosDriveFetchedAt && FTTH_STATE.registrosDriveFetchedAt[pueblo]) || 0);
+  const tieneEnMem = Boolean(FTTH_STATE.registrosDrivePorPueblo[pueblo]);
+  const vigente = tieneEnMem && lastFetch > 0 && (ahora - lastFetch) < DRIVE_REG_TTL_MAPA_MS;
+
+  if (!forzarRemoto && vigente) return;
 
   _pueblosDriveCargandoSet.add(pueblo);
   try {
-    const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
-    if (cached && cached.elementos && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
-      FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached;
-      if (_leafletMap && FTTH_STATE.tabActual === "mapa") refrescarMarcadoresMapa();
+    if (!tieneEnMem) {
+      const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
+      if (cached && cached.elementos && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
+        FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached;
+        if (_leafletMap && FTTH_STATE.tabActual === "mapa") refrescarMarcadoresMapa();
+      }
     }
+
+    if (!navigator.onLine) return;
 
     const res = await apiGet({
       action: "getRegistroDrive",
       provincia: obtenerProvinciaDePueblo(pueblo),
       pueblo: pueblo,
-      forzar: "0"
-    }, 20000);
+      forzar: forzarRemoto ? "1" : "0"
+    }, 25000);
 
-    if (res && res.elementos) {
-      FTTH_STATE.registrosDrivePorPueblo[pueblo] = res;
-      await idbSet("meta", "drive_reg_" + normTexto(pueblo), res);
-      if (_leafletMap && FTTH_STATE.tabActual === "mapa") refrescarMarcadoresMapa();
+    if (res && res.elementos && typeof res.elementos === "object") {
+      // Sobrescritura limpia total del registro (nunca mezclar claves obsoletas borradas en Drive)
+      FTTH_STATE.registrosDrivePorPueblo[pueblo] = {
+        pueblo: res.pueblo || pueblo,
+        puebloUrl: res.puebloUrl || "",
+        actualizado: res.actualizado || new Date().toISOString(),
+        elementos: { ...res.elementos },
+        coordenadas: res.coordenadas || {}
+      };
+      if (!FTTH_STATE.registrosDriveFetchedAt) FTTH_STATE.registrosDriveFetchedAt = {};
+      FTTH_STATE.registrosDriveFetchedAt[pueblo] = Date.now();
+
+      await idbSet("meta", "drive_reg_" + normTexto(pueblo), FTTH_STATE.registrosDrivePorPueblo[pueblo]);
+
+      if (_leafletMap && FTTH_STATE.tabActual === "mapa") {
+        refrescarMarcadoresMapa();
+        if (_mapaSelectedItem && _mapaSelectedItem.pueblo === pueblo) {
+          renderContenidoPopupMapa(_mapaSelectedItem);
+        }
+      }
+      if (FTTH_STATE.tabActual === "listado" && typeof window.renderListadoSiCoincidePueblo === "function") {
+        window.renderListadoSiCoincidePueblo(pueblo);
+      }
     }
   } catch (_) {
   } finally {
@@ -519,7 +552,6 @@ function refrescarMarcadoresMapa() {
   let totalAisladoSinFiltro = 0;
 
   if (_nodoAislado) {
-    // MODO AISLADO: exclusividad estricta + 100 % visibilidad permanente (sin recorte por zoom ni maxMarkers)
     const todosDelNodo = obtenerElementosDeNodoAislado(_nodoAislado.pueblo, _nodoAislado.numNodo);
     totalAisladoSinFiltro = todosDelNodo.length;
 
@@ -605,7 +637,6 @@ function refrescarMarcadoresMapa() {
     visibles = candidatos.slice(0, maxMarkers);
   }
 
-  // Algoritmo anti-solape de etiquetas/nombres (siempre 100 % activo, incluso con Nodo aislado)
   const placedRects = [];
   const haySolape = (a, b) => !(a.r < b.l || a.l > b.r || a.b < b.t || a.t > b.b);
 
@@ -670,7 +701,7 @@ function refrescarMarcadoresMapa() {
     }
   }
 
-  pueblosVisibles.forEach(p => asegurarRegistroDriveParaMapa(p));
+  pueblosVisibles.forEach(p => asegurarRegistroDriveParaMapa(p, false));
 }
 
 // ==================== FICHA INFERIOR DEL MAPA (CON 🎯 AISLAR NODO) ====================
@@ -1053,7 +1084,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
   if (inp) inp.value = `${formatearCodigoVisible(item.tipo, item.codigo)} ${item.pueblo}`;
   actualizarBotonLimpiarMapa();
 
-  asegurarRegistroDriveParaMapa(item.pueblo);
+  asegurarRegistroDriveParaMapa(item.pueblo, false);
   iniciarOMostrarMapa({ lat: item.lat, lng: item.lng }, 19);
 
   setTimeout(() => {
@@ -1068,7 +1099,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
 };
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6 — MAPA-DXF.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.1 — MAPA-DXF.JS (PARTE 2 DE 2)
 // Continuación directa de mapa-dxf.js (pegar inmediatamente debajo de Parte 1/2)
 // Compilador .DXF streaming + gestión de planos en Panel Desarrollador
 // ============================================================================
