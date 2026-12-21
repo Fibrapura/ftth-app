@@ -1,5 +1,5 @@
 /* ============================================================================
-   FTTH STUDIO PRO v5.6 — DESIGN SYSTEM ESTRICTO & ESTILOS UNIFICADOS (PARTE 1/2)
+   FTTH STUDIO PRO v5.6.1 — DESIGN SYSTEM ESTRICTO & ESTILOS UNIFICADOS (PARTE 1/2)
    Cero colores hardcoded fuera de :root
    ============================================================================ */
 :root {
@@ -25,6 +25,7 @@
   --accent-border-med: rgba(56, 189, 248, 0.52);
   --accent-glow: rgba(56, 189, 248, 0.16);
   --accent-ring: 0 0 0 3px rgba(56, 189, 248, 0.16);
+  --accent-focus-ring: 0 0 0 1.5px rgba(56, 189, 248, 0.55), 0 10px 26px -14px rgba(14, 165, 233, 0.48);
 
   /* Superficies */
   --bg: #09090b;
@@ -57,6 +58,7 @@
   --surface-glass-hover: rgba(255, 255, 255, 0.07);
   --surface-glass-strong: rgba(255, 255, 255, 0.14);
   --surface-nav-grad: linear-gradient(180deg, rgba(20, 20, 30, 0.98) 0%, rgba(11, 11, 16, 0.99) 100%);
+  --surface-dock-grad: linear-gradient(180deg, rgba(18, 20, 30, 0.98) 0%, rgba(13, 14, 22, 0.99) 100%);
   --surface-nav-active: linear-gradient(180deg, rgba(14, 165, 233, 0.28) 0%, rgba(2, 132, 199, 0.22) 100%);
   --surface-nav-lite: #101018;
   --surface-wheel-bg: #07070b;
@@ -82,7 +84,7 @@
   --border-nav-active: rgba(56, 189, 248, 0.85);
   --border-nav-badge: #0c0c12;
 
-  /* Semánticos: Verde (éxito / completado) */
+  /* Semánticos: Verde */
   --green: #34d399;
   --green-bright: #22c55e;
   --green-solid: #16a34a;
@@ -96,7 +98,7 @@
   --green-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24), 0 8px 18px -7px rgba(5, 150, 105, 0.52);
   --progress-grad: linear-gradient(90deg, #38bdf8, #10b981);
 
-  /* Semánticos: Ámbar (alerta / pendiente) */
+  /* Semánticos: Ámbar */
   --amber: #fbbf24;
   --amber-soft: #fde68a;
   --amber-pale: #fef3c7;
@@ -106,7 +108,7 @@
   --amber-border: rgba(245, 158, 11, 0.45);
   --amber-border-strong: rgba(251, 191, 36, 0.72);
 
-  /* Semánticos: Rojo (peligro / error) */
+  /* Semánticos: Rojo */
   --red: #f87171;
   --red-soft: #fca5a5;
   --red-pale: #fecaca;
@@ -118,11 +120,11 @@
   --red-border: rgba(248, 113, 113, 0.45);
   --red-border-strong: rgba(248, 113, 113, 0.68);
 
-  /* Semánticos: Violeta (grupo Nodo) */
+  /* Semánticos: Violeta */
   --violet: #a78bfa;
   --violet-bg: rgba(167, 139, 250, 0.1);
 
-  /* Diseño 3 (Marcadores e iconos de estado) */
+  /* Diseño 3 */
   --d3-slate: #1e293b;
   --d3-track: #475569;
   --d3-progress: #22c55e;
@@ -142,6 +144,7 @@
   /* Sombras */
   --shadow-pill: inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 4px 10px rgba(0, 0, 0, 0.35);
   --shadow-nav: 0 -10px 30px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-dock: 0 -8px 24px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-nav-active: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 4px 14px -4px rgba(14, 165, 233, 0.55);
   --shadow-nav-desktop: 0 8px 24px -10px rgba(0, 0, 0, 0.72);
   --shadow-box: inset 0 1px 0 0 rgba(255, 255, 255, 0.045), 0 14px 30px -18px rgba(0, 0, 0, 0.78);
@@ -184,6 +187,7 @@
   /* Capas z-index */
   --z-banners: 25;
   --z-header: 30;
+  --z-dock: 35;
   --z-nav: 40;
   --z-dropdown: 380;
   --z-map-ui: 500;
@@ -338,11 +342,33 @@ body.mode-mapa .global-banners { max-width: 100%; }
   will-change: transform;
 }
 
+/* Pane Cajas: contenedor flex para scroll independiente + Dock contextual fijo sin layout shift */
+.tab-pane.pane-cajas {
+  overflow: hidden;
+  touch-action: pan-y;
+}
+.tab-pane.pane-cajas.is-active,
+.tab-pane.pane-cajas.is-leaving,
+.tab-pane.pane-cajas.is-swipe-neighbor {
+  display: flex;
+  flex-direction: column;
+}
+
+.cajas-scroll-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
 .tab-pane-inner {
   width: 100%;
   max-width: 680px;
   margin: 0 auto;
-  padding: 6px calc(12px + env(safe-area-inset-right, 0px)) 22px calc(12px + env(safe-area-inset-left, 0px));
+  padding: 6px calc(12px + env(safe-area-inset-right, 0px)) 20px calc(12px + env(safe-area-inset-left, 0px));
 }
 
 .tab-pane.pane-mapa {
@@ -351,7 +377,65 @@ body.mode-mapa .global-banners { max-width: 100%; }
   padding: 4px calc(8px + env(safe-area-inset-right, 0px)) 8px calc(8px + env(safe-area-inset-left, 0px));
 }
 
-/* ==================== BARRA INFERIOR FIJA (3 PESTAÑAS: CAJAS · MAPA · LISTADO) ==================== */
+/* ==================== DOCK CONTEXTUAL DE CAPTURA (SOBRE LA BARRA INFERIOR) ==================== */
+.cajas-dock {
+  flex-shrink: 0;
+  width: 100%;
+  background: var(--surface-dock-grad);
+  border-top: 1px solid var(--accent-border-soft);
+  box-shadow: var(--shadow-dock);
+  padding: 7px calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+  z-index: var(--z-dock);
+}
+.cajas-dock-inner {
+  width: 100%;
+  max-width: 656px;
+  margin: 0 auto;
+}
+.cajas-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.cajas-dock-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--accent-pale);
+}
+.cajas-dock-code {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cajas-dock-hint {
+  font-size: 10px;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.cajas-dock .cam-4-grid {
+  margin-bottom: 6px;
+  gap: 6px;
+}
+.cajas-dock .btn-cam-direct {
+  min-height: 46px;
+  padding: 6px 3px;
+}
+.cajas-dock .btn-gal-compact {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+
+/* ==================== BARRA INFERIOR FIJA (3 PESTAÑAS) ==================== */
 .app-nav {
   order: 4;
   flex-shrink: 0;
@@ -696,8 +780,10 @@ select:focus, input:focus {
   grid-template-columns: repeat(3, 1fr);
 }
 
+/* Botones primarios azules unificados (vistas, galería principal, primarios inline) */
 .btn-cam-direct,
 .btn-gal-wide,
+.btn-gal-compact,
 .btn-primary-inline {
   background: var(--primary-grad);
   border: 1px solid var(--primary-border);
@@ -714,6 +800,7 @@ select:focus, input:focus {
 }
 .btn-cam-direct:active,
 .btn-gal-wide:active,
+.btn-gal-compact:active,
 .btn-primary-inline:active {
   transform: scale(0.96);
 }
@@ -751,6 +838,17 @@ select:focus, input:focus {
   gap: 7px;
 }
 
+.btn-gal-compact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: var(--btn-h-md);
+  padding: 9px 12px;
+  font-size: 12.5px;
+}
+
 .btn-primary-inline {
   padding: 7px 12px;
   border-radius: var(--r-sm);
@@ -786,15 +884,14 @@ select:focus, input:focus {
   font-weight: 500;
 }
 
-/* Botón secundario simétrico unificado (Galería + Modales Cámara/Galería) */
-.btn-gal-compact,
+/* Botón simétrico secundario en modales (#potenciaModal y #addFotoModal) */
 .btn-modal-action {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   width: 100%;
-  min-height: var(--btn-h-md);
+  min-height: 46px;
   padding: 9px 12px;
   border-radius: var(--r-md);
   background: var(--surface-secondary-btn);
@@ -807,16 +904,11 @@ select:focus, input:focus {
   user-select: none;
   -webkit-user-select: none;
 }
-.btn-modal-action { min-height: 46px; }
-.btn-gal-compact:hover,
 .btn-modal-action:hover {
   background: var(--accent-bg);
   border-color: var(--accent-border-med);
 }
-.btn-gal-compact:active,
-.btn-modal-action:active {
-  transform: scale(0.97);
-}
+.btn-modal-action:active { transform: scale(0.97); }
 
 .btn-confirm {
   background: var(--green-grad);
@@ -934,7 +1026,7 @@ select:focus, input:focus {
   color: var(--red-soft);
 }
 
-/* ==================== ICONO REUTILIZABLE DISEÑO 3 (CAJAS · LISTADO · SUBIDA) ==================== */
+/* ==================== ICONO REUTILIZABLE DISEÑO 3 ==================== */
 .d3-icon {
   position: relative;
   display: inline-flex;
@@ -982,7 +1074,7 @@ select:focus, input:focus {
 .d3-icon.prog-zero .d3-icon-core,
 .d3-icon.prog-full .d3-icon-core { background: transparent; }
 
-/* ==================== PESTAÑA UNIFICADA 📸 CAJAS ==================== */
+/* ==================== PESTAÑA 📸 CAJAS ==================== */
 .cajas-top-bar {
   display: flex;
   align-items: center;
@@ -1012,16 +1104,22 @@ select:focus, input:focus {
 .btn-new-box-top:hover { background: var(--accent-bg); }
 .btn-new-box-top:active { transform: scale(0.95); }
 
+/* Banner GPS 2 filas limpias en 360px (📍 Ver en Mapa + 📸 Abrir ficha) */
 .gps-detected-banner {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 11px;
   margin-bottom: 10px;
   border-radius: var(--r-md);
   background: var(--accent-bg-soft);
   border: 1px solid var(--accent-border-soft);
+}
+.gps-detected-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
 }
 .gps-detected-code {
   font-family: var(--font-mono);
@@ -1033,6 +1131,11 @@ select:focus, input:focus {
   font-size: 11px;
   color: var(--muted);
   font-weight: 600;
+}
+.gps-detected-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
 }
 
 .empty-state-box {
@@ -1055,7 +1158,7 @@ select:focus, input:focus {
   line-height: 1.4;
 }
 
-/* Tarjeta de caja (expandida y compacta de 1 línea) */
+/* Tarjeta de caja (plegable libre + estado seleccionado para el Dock) */
 .element-card {
   background: var(--surface-card);
   border: 1px solid var(--border);
@@ -1064,15 +1167,19 @@ select:focus, input:focus {
   margin-top: 10px;
   box-shadow: var(--shadow-card);
   touch-action: pan-y;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 .element-card:first-child { margin-top: 0; }
-.element-card.is-active-card {
-  border-color: var(--accent-border-soft);
+.element-card.card-dock-focused {
+  border-color: var(--accent-border);
+  box-shadow: var(--accent-focus-ring);
+}
+.element-card.card-dock-focused .element-header {
+  border-bottom-color: var(--accent-border-soft);
 }
 .element-card.is-collapsed {
   padding: 10px 12px;
   cursor: pointer;
-  transition: background 0.14s, border-color 0.14s;
 }
 .element-card.is-collapsed:hover {
   background: var(--surface-card-alt);
@@ -1111,7 +1218,7 @@ select:focus, input:focus {
 .card-compact-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex-shrink: 0;
 }
 .card-compact-count {
@@ -1139,10 +1246,19 @@ select:focus, input:focus {
   border-bottom: 1px solid var(--border-subtle);
 }
 .eh-code { grid-area: code; justify-self: start; min-width: 0; display: flex; align-items: center; gap: 7px; }
-.eh-close { grid-area: close; justify-self: end; display: flex; align-items: center; gap: 5px; }
+.eh-close { grid-area: close; justify-self: end; display: flex; align-items: center; gap: 6px; }
 .eh-pueblo { grid-area: pueblo; justify-self: start; min-width: 0; max-width: 100%; }
 .eh-releer { grid-area: releer; justify-self: end; display: flex; align-items: center; gap: 5px; }
 .eh-pueblo .custom-dd-menu { left: 0; right: auto; }
+
+/* Separación física segura entre ⋮ / ▴ y el botón rojo ✕ */
+.eh-close-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  margin: 0 5px;
+  flex-shrink: 0;
+}
 
 @media (min-width: 540px) {
   .element-header {
@@ -1195,7 +1311,8 @@ select:focus, input:focus {
 }
 
 .btn-ia-mini,
-.btn-card-menu {
+.btn-card-menu,
+.btn-card-toggle {
   background: var(--surface-secondary-btn);
   border: 1px solid var(--accent-border-soft);
   color: var(--accent-soft);
@@ -1209,28 +1326,29 @@ select:focus, input:focus {
   justify-content: center;
   gap: 4px;
   white-space: nowrap;
-  min-height: 27px;
+  min-height: 28px;
 }
 .btn-ia-mini.is-reading {
   background: var(--accent-bg-strong);
   border-color: var(--accent-border);
   color: var(--accent-pale);
 }
-.btn-card-menu {
-  width: 27px;
+.btn-card-menu,
+.btn-card-toggle {
+  width: 28px;
   padding: 0;
-  font-size: 14px;
+  font-size: 13px;
   border-color: var(--border-strong);
   color: var(--text-soft);
 }
-.btn-ia-mini:active, .btn-card-menu:active { transform: scale(0.94); }
+.btn-ia-mini:active, .btn-card-menu:active, .btn-card-toggle:active { transform: scale(0.93); }
 
 .btn-close-card {
   background: var(--red-bg);
   border: 1px solid var(--red-border);
   color: var(--red-soft);
-  width: 27px;
-  height: 27px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-pill);
   font-size: 11.5px;
   font-weight: 800;
@@ -1242,12 +1360,6 @@ select:focus, input:focus {
   flex-shrink: 0;
 }
 .btn-close-card:active { transform: scale(0.92); }
-
-.card-capture-wrap {
-  margin-bottom: 10px;
-  padding-bottom: 9px;
-  border-bottom: 1px solid var(--border-subtle);
-}
 
 /* Alertas, mal rotulada y bloque único Sin identificar */
 .alert-incongruence {
@@ -1384,7 +1496,7 @@ select:focus, input:focus {
 }
 
 /* ============================================================================
-   FTTH STUDIO PRO v5.6 — DESIGN SYSTEM ESTRICTO & ESTILOS UNIFICADOS (PARTE 2/2)
+   FTTH STUDIO PRO v5.6.1 — DESIGN SYSTEM ESTRICTO & ESTILOS UNIFICADOS (PARTE 2/2)
    Continuación directa de styles.css (pegar inmediatamente debajo de Parte 1/2)
    ============================================================================ */
 
@@ -1513,7 +1625,7 @@ select:focus, input:focus {
 }
 .wheel-hint { text-align: center; font-size: 10px; color: var(--muted-dim); margin-top: 6px; }
 
-/* ==================== MINIATURAS + YA EN DRIVE + MENÚS FLOTANTES ==================== */
+/* ==================== MINIATURAS + BOTÓN ÚNICO YA EN DRIVE + MENÚS FLOTANTES ==================== */
 .thumbs {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1580,57 +1692,122 @@ select:focus, input:focus {
   box-shadow: var(--shadow-badge);
 }
 
-.drive-dup-strip {
+/* Botón único y 100 % legible para duplicados en Drive */
+.drive-dup-trigger {
+  width: 100%;
   margin-top: 5px;
-  padding: 5px;
+  padding: 7px 8px;
   border-radius: var(--r-xs);
   background: var(--amber-bg);
-  border: 1px solid var(--amber-border);
-}
-.drive-dup-strip.is-resolved {
-  background: var(--accent-bg-soft);
-  border-color: var(--accent-border-soft);
-}
-.drive-dup-head {
+  border: 1px solid var(--amber-border-strong);
+  color: var(--amber-soft);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: 9.5px;
-  font-weight: 800;
-  color: var(--amber-soft);
-  margin-bottom: 4px;
+  text-align: left;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
 }
-.drive-dup-strip.is-resolved .drive-dup-head { color: var(--accent-soft); }
-.drive-dup-actions {
+.drive-dup-trigger:hover { background: var(--amber-bg-strong); }
+.drive-dup-trigger:active { transform: scale(0.97); }
+.drive-dup-trigger.is-resolved {
+  background: var(--accent-bg-soft);
+  border-color: var(--accent-border-soft);
+  color: var(--accent-pale);
+}
+.drive-dup-trigger.is-resolved:hover { background: var(--accent-bg); }
+.drive-dup-trigger-caret {
+  font-size: 10px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+/* Modal comparativo dedicado para duplicados en Drive (#dupDriveFotoModal) */
+.dup-compare-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+  margin-bottom: 10px;
 }
-.drive-dup-btn {
-  padding: 4px 2px;
-  border-radius: 6px;
+.dup-compare-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.dup-compare-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+}
+.dup-compare-box {
+  width: 100%;
+  height: 132px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-card-deep);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dup-compare-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+}
+.dup-compare-placeholder {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: center;
+  padding: 8px;
+}
+.dup-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dup-action-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
-  color: var(--text-soft);
-  font-size: 9px;
+  color: var(--text);
+  font-size: 13px;
   font-weight: 700;
+  text-align: left;
   cursor: pointer;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
 }
-.drive-dup-btn.is-active {
+.dup-action-btn:hover {
+  background: var(--surface-menu-hover);
+  border-color: var(--accent-border-soft);
+}
+.dup-action-btn:active { transform: scale(0.98); }
+.dup-action-btn.is-selected {
   background: var(--accent-bg);
   border-color: var(--accent-border);
   color: var(--accent-pale);
 }
-.drive-dup-btn.is-danger {
-  color: var(--red-soft);
+.dup-action-btn.is-danger {
+  background: var(--red-bg);
   border-color: var(--red-border);
+  color: var(--red-soft);
 }
-.drive-dup-btn:active { transform: scale(0.95); }
+.dup-action-btn.is-danger:hover { background: var(--red-bg-hover); }
 
 .vista-selector-btn {
   width: 100%;
@@ -1776,13 +1953,14 @@ select:focus, input:focus {
   align-items: center;
   justify-content: space-between;
 }
+.vf-pot-btn + .vf-pot-btn { margin-top: 5px; }
 .vf-pot-btn:hover { background: var(--green-bg-hover); }
 
 .dots-float-menu {
   position: fixed;
   z-index: var(--z-float-menu);
   min-width: 204px;
-  max-width: min(252px, calc(100vw - 16px));
+  max-width: min(262px, calc(100vw - 16px));
   background: var(--surface-secondary-btn);
   border: 1px solid var(--border-highlight);
   border-radius: 13px;
@@ -1978,7 +2156,7 @@ select:focus, input:focus {
   font-size: 10.5px;
 }
 
-/* ==================== MODAL CONFIRMAR SUBIDA v5.6 (MODO LISTA LIMPIA) ==================== */
+/* ==================== MODAL CONFIRMAR SUBIDA ==================== */
 .confirm-modal-title {
   font-size: 15px;
   font-weight: 800;
@@ -2024,11 +2202,7 @@ select:focus, input:focus {
   text-overflow: ellipsis;
 }
 .confirm-list-pueblo.is-err { color: var(--red); }
-.confirm-views-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
+.confirm-views-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .confirm-view-chip {
   font-size: 11px;
   font-weight: 700;
@@ -2065,7 +2239,7 @@ select:focus, input:focus {
   margin-bottom: 10px;
 }
 
-/* ==================== PESTAÑA 2: 📍 MAPA (AISLAR NODO + FILTRO TODAS/PENDIENTES) ==================== */
+/* ==================== PESTAÑA 2: 📍 MAPA ==================== */
 .map-fullscreen-wrap {
   position: relative;
   height: 100%;
@@ -2116,7 +2290,6 @@ select:focus, input:focus {
 }
 .map-search-clear:active { transform: translateY(-50%) scale(0.9); }
 
-/* Filtro rápido Todas / Pendientes en Mapa */
 .map-filter-wrap {
   position: absolute;
   top: 55px;
@@ -2148,7 +2321,6 @@ select:focus, input:focus {
   color: var(--text-pure);
 }
 
-/* Pastilla flotante fija de Nodo aislado */
 .map-isolated-pill {
   display: none;
   position: absolute;
@@ -2170,11 +2342,7 @@ select:focus, input:focus {
   -webkit-backdrop-filter: blur(10px);
 }
 .map-isolated-pill.is-visible { display: inline-flex; }
-.map-isolated-txt {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.map-isolated-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .map-isolated-exit {
   border: none;
   background: var(--accent-bg-strong);
@@ -2245,7 +2413,6 @@ select:focus, input:focus {
   box-shadow: var(--shadow-sheet);
 }
 
-/* Marcadores Diseño 3 en Mapa */
 .ftth-marker-wrap {
   background: transparent !important;
   border: none !important;
@@ -2272,10 +2439,7 @@ select:focus, input:focus {
   padding: 3.5px;
   background: conic-gradient(var(--d3-progress) var(--prog-deg, 90deg), var(--d3-track) 0deg);
 }
-.ftth-marker-inner.prog-full {
-  padding: 0;
-  background: var(--d3-complete);
-}
+.ftth-marker-inner.prog-full { padding: 0; background: var(--d3-complete); }
 .ftth-mk-core {
   width: 100%;
   height: 100%;
@@ -2294,14 +2458,8 @@ select:focus, input:focus {
 .ftth-marker-inner.prog-full .ftth-mk-core { background: transparent; }
 .ftth-marker-inner.prog-full .ftth-mk-core { font-weight: 900; }
 
-.ftth-marker-inner.is-selected {
-  transform: scale(1.22);
-  box-shadow: var(--shadow-marker-sel) !important;
-}
-.ftth-marker-inner.is-searched {
-  transform: scale(1.26);
-  box-shadow: var(--shadow-marker-search) !important;
-}
+.ftth-marker-inner.is-selected { transform: scale(1.22); box-shadow: var(--shadow-marker-sel) !important; }
+.ftth-marker-inner.is-searched { transform: scale(1.26); box-shadow: var(--shadow-marker-search) !important; }
 .ftth-pulse-halo {
   position: absolute;
   inset: -6px;
@@ -2361,11 +2519,7 @@ select:focus, input:focus {
   align-items: center;
   justify-content: center;
 }
-.mp-actions-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
+.mp-actions-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .mp-act-btn {
   padding: 8px 6px;
   border-radius: 9px;
@@ -2431,7 +2585,7 @@ select:focus, input:focus {
 }
 .ftth-map-label::before { display: none !important; }
 
-/* ==================== PESTAÑA 3: 📋 LISTADO v5.6 (DISEÑO 3 · 2 LÍNEAS LIMPIAS 360px) ==================== */
+/* ==================== PESTAÑA 3: 📋 LISTADO ==================== */
 .listado-compact-bar {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -2556,12 +2710,7 @@ select:focus, input:focus {
   transition: background 0.12s;
 }
 .list-row-2l:hover { background: var(--surface-glass-soft); }
-.list-row-l1 {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
+.list-row-l1 { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .list-row-code {
   font-family: var(--font-mono);
   font-size: 13px;
@@ -2595,12 +2744,7 @@ select:focus, input:focus {
 .list-row-nodo-tag + .list-row-chev { margin-left: 6px; }
 .list-row-wrap.is-open .list-row-chev { transform: rotate(180deg); color: var(--accent-soft); }
 
-.list-row-l2 {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-left: 31px;
-}
+.list-row-l2 { display: flex; flex-wrap: wrap; gap: 5px; padding-left: 31px; }
 .view-pill {
   font-size: 10.5px;
   font-weight: 700;
@@ -2630,11 +2774,7 @@ select:focus, input:focus {
   padding: 11px 12px 13px 12px;
   border-top: 1px dashed var(--border);
 }
-.list-exp-actions-3 {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
+.list-exp-actions-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .list-exp-btn {
   min-height: 36px;
   padding: 7px 6px;
@@ -2820,7 +2960,7 @@ select:focus, input:focus {
   border-radius: 12px;
   box-shadow: var(--shadow-menu);
   z-index: var(--z-zoom-menu);
-  width: 210px;
+  width: 224px;
   max-width: calc(100vw - 24px);
   overflow: hidden;
 }
@@ -2955,7 +3095,8 @@ body.lite-mode .map-zoom-hint {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-body.lite-mode .app-nav { background: var(--surface-nav-lite); }
+body.lite-mode .app-nav,
+body.lite-mode .cajas-dock { background: var(--surface-nav-lite); }
 body.lite-mode .modal-overlay { background: var(--surface-overlay-lite); }
 body.lite-mode .map-popup-sheet,
 body.lite-mode .map-search-field input,
@@ -2977,6 +3118,7 @@ body.lite-mode .thumb-skeleton {
 body.lite-mode .ftth-pulse-halo { display: none !important; }
 body.lite-mode .box,
 body.lite-mode .element-card,
-body.lite-mode .modal-box {
+body.lite-mode .modal-box,
+body.lite-mode .cajas-dock {
   box-shadow: none !important;
 }
