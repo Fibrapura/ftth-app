@@ -1,5 +1,5 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6 — CORE.JS (PARTE 1 DE 2)
+// FTTH STUDIO PRO v5.6.1 — CORE.JS (PARTE 1 DE 2)
 // Estado global, Modo Ligero, utilidades, Icono Diseño 3, parser estricto,
 // catálogo de pueblos, IndexedDB seguro iOS (LRU 300 debounced), API y PIN
 // ============================================================================
@@ -52,6 +52,7 @@ window.FTTH_STATE = {
   pueblosCatalogo: [...CATALOGO_PUEBLOS_BASE],
   diccionarioGps: { actualizado: null, porPueblo: {} },
   registrosDrivePorPueblo: {},
+  registrosDriveFetchedAt: {},
   gpsLive: { lat: null, lng: null, acc: null, ts: 0, ok: false, highAcc: false },
   zoom: {
     lista: [],
@@ -956,10 +957,10 @@ async function forzarRecargaPWA() {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6 — CORE.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.1 — CORE.JS (PARTE 2 DE 2)
 // Continuación directa de core.js (pegar inmediatamente debajo de Parte 1/2)
-// EXIF, compresión diferenciada + techo 700 KB Panorámica, GPS fino, menús,
-// visor Zoom y navegación Atrás coordinada con Mapa aislado y Listado
+// EXIF 512 KB + gpsFuente, compresión diferenciada + techo 700 KB Panorámica,
+// GPS fino, menús, visor Zoom y navegación Atrás v5.6.1
 // ============================================================================
 
 const PANORAMICA_MAX_DIM = 2560;
@@ -972,7 +973,7 @@ const GEMINI_LIGHT_Q = 0.65;
 const GEMINI_HD_DIM = 1280;
 const GEMINI_HD_Q = 0.78;
 
-// ==================== EXIF (GPS + GPSHPositioningError + FECHA) Y BORROSAS 160x160 ====================
+// ==================== EXIF (512 KB FALLBACK + GPS + GPSHPositioningError + gpsFuente) ====================
 function parsearFechaExifAscii(str) {
   const m = String(str || "").trim().match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
   if (!m) return null;
@@ -982,7 +983,7 @@ function parsearFechaExifAscii(str) {
 
 async function leerExifJpegFallback(file) {
   try {
-    const buf = await file.slice(0, 262144).arrayBuffer();
+    const buf = await file.slice(0, 524288).arrayBuffer();
     const view = new DataView(buf);
     if (view.byteLength < 12 || view.getUint16(0, false) !== 0xFFD8) return null;
 
@@ -1162,8 +1163,19 @@ async function leerExifFoto(file) {
   }
 
   if (!dateMs) dateMs = file.lastModified || Date.now();
+  const gpsFuente = (lat !== null && lng !== null) ? "EXIF" : "NONE";
 
-  return { lat, lng, gpsAcc, dateMs, hasExifDate, hasCameraMeta, fileName: file.name || "", fileSize: file.size || 0 };
+  return {
+    lat,
+    lng,
+    gpsAcc,
+    gpsFuente,
+    dateMs,
+    hasExifDate,
+    hasCameraMeta,
+    fileName: file.name || "",
+    fileSize: file.size || 0
+  };
 }
 
 function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
@@ -2428,6 +2440,13 @@ window.handleAndroidBack = function (desdePopstate) {
   const ddAbiertos = Array.from(document.querySelectorAll(".custom-dd-menu")).filter(m => m.style.display === "block");
   if (ddAbiertos.length > 0) {
     ddAbiertos.forEach(m => { m.style.display = "none"; });
+    return "HANDLED";
+  }
+
+  const dupEl = document.getElementById("dupDriveFotoModal");
+  if (dupEl && dupEl.style.display === "flex") {
+    if (typeof window.cerrarModalDupDriveFoto === "function") window.cerrarModalDupDriveFoto();
+    else dupEl.style.display = "none";
     return "HANDLED";
   }
 
