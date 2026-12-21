@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.6" />
+  <link rel="stylesheet" href="./styles.css?v=5.6.1" />
 </head>
 <body>
 
@@ -52,7 +52,7 @@
     </div>
   </div>
 
-  <!-- 1. AJUSTES (ESTRICTAMENTE CONFIGURACIÓN, MODO LIGERO, DESARROLLADOR Y SESIÓN) -->
+  <!-- 1. AJUSTES -->
   <div id="pinAdminModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'pinAdminModal')">
     <div class="modal-box settings-modal-box" onclick="event.stopPropagation()">
       <div class="settings-modal-head">
@@ -163,7 +163,7 @@
     </div>
   </div>
 
-  <!-- 3. CONFIRMACIÓN DE SUBIDA (MODO LISTA CON ALERTA EN EL TÍTULO) -->
+  <!-- 3. CONFIRMACIÓN DE SUBIDA -->
   <div id="confirmarSubidaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'confirmarSubidaModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-start gap-2 mb-2.5">
@@ -237,7 +237,7 @@
     </div>
   </div>
 
-  <!-- 8. PANEL SELECTOR DE POTENCIA (BOTONES CÁMARA Y GALERÍA 100 % SIMÉTRICOS) -->
+  <!-- 8. PANEL SELECTOR DE POTENCIA (BOTONES CÁMARA Y GALERÍA SIMÉTRICOS) -->
   <div id="potenciaModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'potenciaModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-2.5">
@@ -255,7 +255,7 @@
     </div>
   </div>
 
-  <!-- 9. MINI-PANEL AÑADIR OTRA VISTA (BOTONES CÁMARA Y GALERÍA 100 % SIMÉTRICOS) -->
+  <!-- 9. MINI-PANEL AÑADIR OTRA VISTA (BOTONES CÁMARA Y GALERÍA SIMÉTRICOS) -->
   <div id="addFotoModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'addFotoModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-2.5">
@@ -327,6 +327,49 @@
     </div>
   </div>
 
+  <!-- 12. MODAL DEDICADO DUPLICADO EN DRIVE (LIMPIO Y 100 % LEGIBLE) -->
+  <div id="dupDriveFotoModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'dupDriveFotoModal')">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-start gap-2 mb-1">
+        <span id="dupModalTitle" class="text-[15px] font-extrabold ds-amber-soft">☁️ Ya existe en Drive</span>
+        <button type="button" class="mp-close-btn" onclick="cerrarModalDupDriveFoto()" title="Cerrar">✕</button>
+      </div>
+      <div id="dupModalSub" class="text-[12px] ds-muted mb-3"></div>
+
+      <div class="dup-compare-grid">
+        <div class="dup-compare-col">
+          <div class="dup-compare-lbl">Nueva</div>
+          <div class="dup-compare-box">
+            <img id="dupModalImgNueva" src="" alt="Foto nueva" />
+          </div>
+        </div>
+        <div class="dup-compare-col">
+          <div class="dup-compare-lbl">Actual en Drive</div>
+          <div class="dup-compare-box">
+            <img id="dupModalImgActual" src="" alt="Foto en Drive" style="display:none;" />
+            <div id="dupModalImgActualPlaceholder" class="dup-compare-placeholder">Cargando...</div>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" id="dupModalBtnVerGrande" class="small-btn w-full !py-2 mb-3">
+        👁️ Ver foto actual en grande
+      </button>
+
+      <div class="dup-modal-actions">
+        <button type="button" id="dupModalBtnSustituir" class="dup-action-btn" onclick="resolverModalDupDriveFoto('sustituir')">
+          🔄 Sustituir la de Drive
+        </button>
+        <button type="button" id="dupModalBtnMantener" class="dup-action-btn" onclick="resolverModalDupDriveFoto('mantener')">
+          ➕ Guardar como 2ª (siguiente libre)
+        </button>
+        <button type="button" id="dupModalBtnDescartar" class="dup-action-btn is-danger" onclick="resolverModalDupDriveFoto('descartar')">
+          🗑️ Descartar esta foto
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MENÚS FLOTANTES GLOBALES (position: fixed, BLINDADOS DENTRO DEL VIEWPORT) -->
   <div id="vistaSelectorFloatMenu" class="vista-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
   <div id="dotsFloatMenu" class="dots-float-menu" style="display:none;" onclick="event.stopPropagation()"></div>
@@ -385,36 +428,41 @@
     <!-- ESCENARIO DE VISTAS (3 PESTAÑAS FIJAS: CAJAS · MAPA · LISTADO) -->
     <main id="tabStage" class="tab-stage">
 
-      <!-- PESTAÑA 1: 📸 CAJAS (MOTOR UNIFICADO) -->
-      <section id="vistaCajas" class="tab-pane is-active">
-        <div class="tab-pane-inner">
-          <div class="box">
-            <div id="cajasTopActions" class="cajas-top-bar" style="display:none;">
-              <span id="cajasTopSummary" class="cajas-top-title"></span>
-              <button type="button" class="btn-new-box-top" onclick="abrirMenuNuevaCajaOImportar(event)">
-                + Nueva caja / Importar
+      <!-- PESTAÑA 1: 📸 CAJAS (SCROLL PROPIO + DOCK CONTEXTUAL FIJO) -->
+      <section id="vistaCajas" class="tab-pane pane-cajas is-active">
+        <div id="cajasScrollArea" class="cajas-scroll-area">
+          <div class="tab-pane-inner">
+            <div class="box">
+              <div id="cajasTopActions" class="cajas-top-bar" style="display:none;">
+                <span id="cajasTopSummary" class="cajas-top-title"></span>
+                <button type="button" class="btn-new-box-top" onclick="abrirMenuNuevaCajaOImportar(event)">
+                  + Nueva caja / Importar
+                </button>
+              </div>
+
+              <div id="bannerPuebloEnBloque" style="display:none;" class="banner-sin-gps">
+                <span class="text-[11.5px] font-semibold ds-amber-soft">⚠️ Varias cajas sin GPS</span>
+                <div class="relative">
+                  <button type="button" class="btn-primary-inline !py-1.5 !px-2.5 !text-[11px]" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
+                    Elegir pueblo ▾
+                  </button>
+                  <div id="menuPuebloMasivo" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
+                </div>
+              </div>
+
+              <div id="cajasEmptyState"></div>
+              <div id="contenedorCajas"></div>
+              <div id="contenedorHuerfanas"></div>
+
+              <button id="btnSubirGlobal" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida(null)">
+                ☁️ Subir fotos
               </button>
             </div>
-
-            <div id="bannerPuebloEnBloque" style="display:none;" class="banner-sin-gps">
-              <span class="text-[11.5px] font-semibold ds-amber-soft">⚠️ Varias cajas sin GPS</span>
-              <div class="relative">
-                <button type="button" class="btn-primary-inline !py-1.5 !px-2.5 !text-[11px]" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
-                  Elegir pueblo ▾
-                </button>
-                <div id="menuPuebloMasivo" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
-              </div>
-            </div>
-
-            <div id="cajasEmptyState"></div>
-            <div id="contenedorCajas"></div>
-            <div id="contenedorHuerfanas"></div>
-
-            <button id="btnSubirGlobal" class="btn-confirm" style="display:none;" onclick="abrirConfirmacionSubida(null)">
-              ☁️ Subir fotos
-            </button>
           </div>
         </div>
+
+        <!-- DOCK CONTEXTUAL DE CAPTURA (SOLO VISIBLE CON >=1 CAJA DESPLEGADA) -->
+        <div id="cajasContextualDock" class="cajas-dock" style="display:none;"></div>
       </section>
 
       <!-- PESTAÑA 2: 📍 MAPA -->
@@ -514,9 +562,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.6"></script>
-  <script src="./ruleta.js?v=5.6"></script>
-  <script src="./mapa-dxf.js?v=5.6"></script>
-  <script src="./app.js?v=5.6"></script>
+  <script src="./core.js?v=5.6.1"></script>
+  <script src="./ruleta.js?v=5.6.1"></script>
+  <script src="./mapa-dxf.js?v=5.6.1"></script>
+  <script src="./app.js?v=5.6.1"></script>
 </body>
 </html>
