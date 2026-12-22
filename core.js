@@ -1,11 +1,12 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — CORE.JS (PARTE 1 DE 2)
-// Estado global, Modo Ligero, utilidades, Icono Diseño 3, parser estricto,
-// catálogo de pueblos, IndexedDB seguro iOS (LRU 300 debounced), API y PIN
+// FTTH STUDIO PRO v5.6.2 — CORE.JS (PARTE 1 DE 2)
+// Estado global, Modo Ligero, Diseño 3 (3/3), parser estricto, nomenclatura
+// corta segura (RD / RA / Nodo / CTO), IndexedDB LRU 300, API y PIN
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
 const EXEC_URL_REV = "v4.2";
+const INDEX_SCHEMA_VERSION = "5.6.2";
 
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
   localStorage.removeItem("ftth_script_url");
@@ -135,7 +136,7 @@ function toggleModoLigeroUsuario(checked) {
   mostrarToast(checked ? "⚡ Modo ligero activado" : "Modo visual completo activado", 2000);
 }
 
-// ==================== UTILIDADES GENERALES, DISEÑO 3 Y MODALES ====================
+// ==================== UTILIDADES GENERALES, DISEÑO 3 (3/3) Y MODALES ====================
 function normTexto(str) {
   return String(str || "")
     .trim()
@@ -185,7 +186,7 @@ function construirIconoDiseno3Html(tipo, prog, opts = {}) {
   const sizeClass = opts.small ? " size-sm" : "";
 
   const hechas = Math.max(0, Number(prog && prog.hechas) || 0);
-  const total = Math.max(1, Number(prog && prog.total) || (t === "CTO" ? 4 : 2));
+  const total = Math.max(1, Number(prog && prog.total) || (t === "CTO" ? 4 : 3));
   const completo = Boolean((prog && prog.completo) || hechas >= total);
 
   let progClass = "prog-zero";
@@ -301,7 +302,7 @@ async function blobToBase64(blob) {
   });
 }
 
-// ==================== PARSER ESTRICTO Y FORMATO VISUAL ====================
+// ==================== PARSER ESTRICTO Y NOMENCLATURA CORTA SEGURA ====================
 function normalizarCodigoStrict(raw) {
   if (!raw) return null;
   const limpio = String(raw)
@@ -356,39 +357,76 @@ function normalizarCodigoStrict(raw) {
 }
 
 function etiquetaTipoElemento(tipo) {
-  if (tipo === "EMPALME_RD") return "Empalme RD";
-  if (tipo === "EMPALME_RA") return "Empalme RA";
+  if (tipo === "EMPALME_RD") return "RD";
+  if (tipo === "EMPALME_RA") return "RA";
   if (tipo === "NODO") return "Nodo";
   return "CTO";
 }
 
+// Formatea únicamente la parte de código para UI (respetando sufijos alfanuméricos en RA y sin recortar si no encaja)
+function formatearParteCodigoCorto(tipo, codigo) {
+  const cod = String(codigo || "").trim();
+  if (!cod) return "";
+  const tipoReal = tipo || (normalizarCodigoStrict(cod)?.tipo) || "CTO";
+  const up = cod.toUpperCase();
+
+  if (tipoReal === "EMPALME_RA") {
+    const m = up.match(/^E-[A-Z]{2,5}-(\d+[A-Z0-9]*)$/);
+    return m ? `E-${m[1]}` : cod;
+  }
+  if (tipoReal === "EMPALME_RD") {
+    return up.replace(/^RD\s+/i, "");
+  }
+  if (tipoReal === "NODO") {
+    const m = up.match(/^N-(\d+[A-Z0-9]*)$/);
+    return m ? m[1] : cod.replace(/^NODO\s+/i, "");
+  }
+  return up.replace(/^CTO\s+/i, "");
+}
+
+// Etiqueta corta unificada en toda la UI: "CTO 24-39", "RD E-22-12", "RA E-04", "RA E-04B", "Nodo 16"
 function formatearCodigoVisible(tipo, codigo) {
   const cod = String(codigo || "").trim();
-  if (!cod) return tipo === "CTO" ? "CTO Sin código" : `${etiquetaTipoElemento(tipo)} Sin código`;
   const tipoReal = tipo || (normalizarCodigoStrict(cod)?.tipo) || "CTO";
+  if (!cod) return `${etiquetaTipoElemento(tipoReal)} Sin código`;
+
   if (tipoReal === "CTO") {
     return /^CTO\s+/i.test(cod) ? cod.toUpperCase() : `CTO ${cod}`;
+  }
+  if (tipoReal === "EMPALME_RD") {
+    const sinPref = cod.replace(/^RD\s+/i, "");
+    return `RD ${sinPref}`;
+  }
+  if (tipoReal === "EMPALME_RA") {
+    const sinPref = cod.replace(/^RA\s+/i, "");
+    const m = sinPref.toUpperCase().match(/^E-[A-Z]{2,5}-(\d+[A-Z0-9]*)$/);
+    if (m) return `RA E-${m[1]}`;
+    // Si no encaja en E-<PREFIJO>-<NUM>, mostrar íntegro sin recortar nada
+    return `RA ${sinPref}`;
+  }
+  if (tipoReal === "NODO") {
+    const sinPref = cod.replace(/^NODO\s+/i, "");
+    const m = sinPref.toUpperCase().match(/^N-(\d+[A-Z0-9]*)$/);
+    if (m) return `Nodo ${m[1]}`;
+    return `Nodo ${sinPref}`;
   }
   return cod;
 }
 
 function formatearTituloElemento(tipo, codigo) {
-  const cod = String(codigo || "").trim();
-  if (!cod) return `${etiquetaTipoElemento(tipo)} · Sin código`;
-  if (tipo === "CTO") return formatearCodigoVisible("CTO", cod);
-  return `${etiquetaTipoElemento(tipo)} ${cod}`;
+  return formatearCodigoVisible(tipo, codigo);
 }
 
 function textoConArticuloElemento(tipo, codigo) {
   const vis = formatearCodigoVisible(tipo, codigo);
-  if (tipo === "EMPALME_RD") return `el Empalme RD ${vis}`;
-  if (tipo === "EMPALME_RA") return `el Empalme RA ${vis}`;
-  if (tipo === "NODO") return `el Nodo ${vis}`;
+  if (tipo === "EMPALME_RD" || tipo === "EMPALME_RA" || tipo === "NODO") {
+    return `el ${vis}`;
+  }
   return `la ${vis}`;
 }
 
 function textoMoverElemento(tipo) {
-  if (tipo === "EMPALME_RD" || tipo === "EMPALME_RA") return "Mover a otro Empalme";
+  if (tipo === "EMPALME_RD" || tipo === "EMPALME_RA") return "Mover a otro empalme";
   if (tipo === "NODO") return "Mover a otro Nodo";
   return "Mover a otra CTO";
 }
@@ -957,10 +995,10 @@ async function forzarRecargaPWA() {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — CORE.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.2 — CORE.JS (PARTE 2 DE 2)
 // Continuación directa de core.js (pegar inmediatamente debajo de Parte 1/2)
 // EXIF 512 KB + gpsFuente, compresión diferenciada + techo 700 KB Panorámica,
-// GPS fino, menús, visor Zoom y navegación Atrás v5.6.1
+// GPS fino, menús, visor Zoom y navegación Atrás v5.6.2
 // ============================================================================
 
 const PANORAMICA_MAX_DIM = 2560;
@@ -1833,13 +1871,16 @@ function cerrarFlotantes(exceptMenuId) {
   }
 }
 
+const DOTS_TRIGGER_SELECTOR =
+  "#dotsFloatMenu, .dots-btn, .js-dots-trigger, .orphan-tile-btn, [onclick*='abrirDots'], [onclick*='abrirMenuNuevaCajaOImportar'], [onclick*='abrirMenuAsignarHuerfana']";
+
 document.addEventListener("pointerdown", e => {
   if (window.__ftthWheelJustInteracted) return;
   const t = e.target;
   if (!t || typeof t.closest !== "function") return;
 
   const dm = document.getElementById("dotsFloatMenu");
-  if (dm && dm.style.display === "block" && !t.closest("#dotsFloatMenu, .dots-btn, .btn-card-menu, .btn-new-box-top, .orphan-tile-btn")) {
+  if (dm && dm.style.display === "block" && !t.closest(DOTS_TRIGGER_SELECTOR)) {
     if (typeof window.cerrarMenuDotsFlotante === "function") window.cerrarMenuDotsFlotante();
     else dm.style.display = "none";
   }
@@ -1856,7 +1897,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   if (t && typeof t.closest === "function") {
     if (t.closest(".zoom-dots-btn, .zoom-dots-menu")) return;
-    if (t.closest(".wheel-drawer, .custom-dd-menu, #dotsFloatMenu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, .dots-btn, .btn-card-menu, .btn-new-box-top")) {
+    if (t.closest(`.wheel-drawer, .custom-dd-menu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, ${DOTS_TRIGGER_SELECTOR}`)) {
       return;
     }
   }
@@ -1920,7 +1961,7 @@ function aplicarTransformZoom(animado = false) {
 
   img.style.transform = `translate3d(${z.tx}px, ${z.ty}px, 0) scale(${z.scale})`;
   if (pill) {
-    pill.style.display = z.scale > 1.05 ? "block" : "none";
+    pill.style.display = z.scale > 1.05 ? "inline-flex" : "none";
     pill.textContent = `${z.scale.toFixed(1)}x ↺`;
   }
 }
@@ -2299,8 +2340,8 @@ function renderZoomActual() {
 
   const prevBtn = document.getElementById("zoomPrevBtn");
   const nextBtn = document.getElementById("zoomNextBtn");
-  if (prevBtn) prevBtn.style.display = len > 1 ? "flex" : "none";
-  if (nextBtn) nextBtn.style.display = len > 1 ? "flex" : "none";
+  if (prevBtn) prevBtn.style.display = len > 1 ? "inline-flex" : "none";
+  if (nextBtn) nextBtn.style.display = len > 1 ? "inline-flex" : "none";
 
   const dotsBtn = document.getElementById("zoomDotsBtn");
   const dotsMenu = document.getElementById("zoomDotsMenu");
@@ -2310,7 +2351,7 @@ function renderZoomActual() {
 
   if (dotsBtn && dotsMenu) {
     if (actions.length > 0) {
-      dotsBtn.style.display = "flex";
+      dotsBtn.style.display = "inline-flex";
       dotsMenu.innerHTML = "";
       actions.forEach(act => {
         const div = document.createElement("div");
@@ -2414,6 +2455,7 @@ window.addEventListener("popstate", () => {
 });
 
 window.handleAndroidBack = function (desdePopstate) {
+  // Prioridad 1: Visor Zoom (si se abrió desde #dupDriveFotoModal, vuelve limpiamente a él sin cerrarlo)
   if (document.getElementById("zoomModal")?.style.display === "flex") {
     if (FTTH_STATE.zoom.menuOpen) {
       cerrarMenuZoom();
