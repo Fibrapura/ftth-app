@@ -1,7 +1,7 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — MAPA-DXF.JS (PARTE 1 DE 2)
-// Marcadores Diseño 3, sincronización Drive con TTL 90s y limpieza de borrados,
-// 🎯 Aislar Nodo con visibilidad permanente y anti-solape, filtro Todas/Pendientes
+// FTTH STUDIO PRO v5.6.2 — MAPA-DXF.JS (PARTE 1 DE 2)
+// Marcadores Diseño 3 (CTO 4/4 · Nodo/Emp 3/3), sincronización Drive con
+// schemaVersion 5.6.2 + TTL 90s, 🎯 Aislar Nodo y buscador corto RD / RA
 // ============================================================================
 
 const DRIVE_REG_TTL_MAPA_MS = 90000;
@@ -74,10 +74,10 @@ async function cargarDiccionarioGpsDesdeServidor(forzarRemoto = true) {
   return FTTH_STATE.diccionarioGps;
 }
 
-// ==================== CÁLCULO UNIFICADO DE PROGRESO (CTO 4/4 · NODO/EMP 2/2) ====================
+// ==================== CÁLCULO UNIFICADO DE PROGRESO (CTO 4/4 · NODO/EMP 3/3) ====================
 function calcularProgresoElementoMapa(item, est) {
   const esCto = item && item.tipo === "CTO";
-  const total = esCto ? 4 : 2;
+  const total = esCto ? 4 : 3;
   if (!est) return { hechas: 0, total, completo: false };
 
   if (est.vistas && typeof est.vistas === "object") {
@@ -86,12 +86,19 @@ function calcularProgresoElementoMapa(item, est) {
       const hechas = (v.Abierta ? 1 : 0) + (v.Cerrada ? 1 : 0) + (v.Potencia ? 1 : 0) + (v["Panorámica"] ? 1 : 0);
       return { hechas, total: 4, completo: hechas >= 4 };
     }
-    const hechas = (v.Abierta ? 1 : 0) + (v["Panorámica"] ? 1 : 0);
-    return { hechas, total: 2, completo: hechas >= 2 };
+    const hechas = (v.Abierta ? 1 : 0) + (v.Cerrada ? 1 : 0) + (v["Panorámica"] ? 1 : 0);
+    return { hechas, total: 3, completo: hechas >= 3 };
   }
 
   const hechas = Math.min(total, Math.max(0, Number(est.hechas || 0)));
-  return { hechas, total, completo: Boolean(est.completo) || hechas >= total };
+  return { hechas, total, completo: hechosCompletosDesdeNumero(hechas, total, est) };
+}
+
+function hechosCompletosDesdeNumero(hechas, total, est) {
+  if (est && typeof est.total === "number" && est.total !== total) {
+    return hechas >= total;
+  }
+  return Boolean(est && est.completo) || hechas >= total;
 }
 
 function obtenerNumNodoDeItemMapa(item) {
@@ -416,14 +423,15 @@ function obtenerEstadoElementoEnDrive(pueblo, codigo) {
   return reg.elementos[codigo] || null;
 }
 
-// Reconciliación real con Drive usando TTL de 90 s (sobrescribe elementos por completo, eliminando borrados manuales)
+// Reconciliación real con Drive usando schemaVersion 5.6.2 + TTL 90 s
 async function asegurarRegistroDriveParaMapa(pueblo, forzarRemoto = false) {
   if (!pueblo || !FTTH_STATE.pin) return;
   if (_pueblosDriveCargandoSet.has(pueblo)) return;
 
   const ahora = Date.now();
   const lastFetch = Number((FTTH_STATE.registrosDriveFetchedAt && FTTH_STATE.registrosDriveFetchedAt[pueblo]) || 0);
-  const tieneEnMem = Boolean(FTTH_STATE.registrosDrivePorPueblo[pueblo]);
+  const regMem = FTTH_STATE.registrosDrivePorPueblo[pueblo];
+  const tieneEnMem = Boolean(regMem && regMem.schemaVersion === INDEX_SCHEMA_VERSION);
   const vigente = tieneEnMem && lastFetch > 0 && (ahora - lastFetch) < DRIVE_REG_TTL_MAPA_MS;
 
   if (!forzarRemoto && vigente) return;
@@ -432,7 +440,7 @@ async function asegurarRegistroDriveParaMapa(pueblo, forzarRemoto = false) {
   try {
     if (!tieneEnMem) {
       const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
-      if (cached && cached.elementos && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
+      if (cached && cached.elementos && cached.schemaVersion === INDEX_SCHEMA_VERSION && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
         FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached;
         if (_leafletMap && FTTH_STATE.tabActual === "mapa") refrescarMarcadoresMapa();
       }
@@ -448,9 +456,9 @@ async function asegurarRegistroDriveParaMapa(pueblo, forzarRemoto = false) {
     }, 25000);
 
     if (res && res.elementos && typeof res.elementos === "object") {
-      // Sobrescritura limpia total del registro (nunca mezclar claves obsoletas borradas en Drive)
       FTTH_STATE.registrosDrivePorPueblo[pueblo] = {
         pueblo: res.pueblo || pueblo,
+        schemaVersion: res.schemaVersion || INDEX_SCHEMA_VERSION,
         puebloUrl: res.puebloUrl || "",
         actualizado: res.actualizado || new Date().toISOString(),
         elementos: { ...res.elementos },
@@ -704,7 +712,7 @@ function refrescarMarcadoresMapa() {
   pueblosVisibles.forEach(p => asegurarRegistroDriveParaMapa(p, false));
 }
 
-// ==================== FICHA INFERIOR DEL MAPA (CON 🎯 AISLAR NODO) ====================
+// ==================== FICHA INFERIOR DEL MAPA (3/3 EN NODOS/EMPALMES · NOMENCLATURA CORTA) ====================
 function renderContenidoPopupMapa(item) {
   const est = obtenerEstadoElementoEnDrive(item.pueblo, item.codigo);
   const prog = calcularProgresoElementoMapa(item, est);
@@ -763,7 +771,7 @@ function renderContenidoPopupMapa(item) {
     if (numNodo !== null && item.tipo !== "EMPALME_RA") {
       const nPad = String(numNodo).padStart(2, "0");
       const yaEsEsteNodo = Boolean(_nodoAislado && _nodoAislado.pueblo === item.pueblo && _nodoAislado.numNodo === numNodo);
-      btnAislar.style.display = "flex";
+      btnAislar.style.display = "inline-flex";
       if (yaEsEsteNodo) {
         btnAislar.textContent = `✕ Salir de Nodo ${nPad}`;
         btnAislar.onclick = () => salirAislamientoNodo();
@@ -811,7 +819,7 @@ function actualizarBotonLimpiarMapa() {
   const btn = document.getElementById("btnLimpiarBuscarMapa");
   if (!btn) return;
   const hayTexto = Boolean(inp && inp.value.trim().length > 0);
-  btn.style.display = (hayTexto || Boolean(_mapaSearchedItem)) ? "flex" : "none";
+  btn.style.display = (hayTexto || Boolean(_mapaSearchedItem)) ? "inline-flex" : "none";
 }
 
 function limpiarBusquedaMapa() {
@@ -826,7 +834,7 @@ function limpiarBusquedaMapa() {
   if (_leafletMap) refrescarMarcadoresMapa();
 }
 
-// ==================== BUSCADOR DEL MAPA CON PRIORIDAD DE PUEBLO ====================
+// ==================== BUSCADOR DEL MAPA (CON SOPORTE NOMENCLATURA CORTA RD / RA) ====================
 function construirAliasPueblosMapa() {
   const lista = [];
   CATALOGO_PUEBLOS_BASE.forEach(p => {
@@ -849,41 +857,58 @@ function construirAliasPueblosMapa() {
 
 const ALIAS_PUEBLOS_MAPA = construirAliasPueblosMapa();
 
-function parsearCodigoFlexibleMapa(texto) {
+function parsearCodigoFlexibleMapa(texto, pueblosFiltro = null) {
   const directo = normalizarCodigoStrict(texto) || normalizarCodigoDxfTolerante(texto);
-  if (directo) return directo.codigo;
+  if (directo) return { codigo: directo.codigo, raNum: null };
 
   const clean = normTexto(texto).toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
   const pad2 = n => String(n).padStart(2, "0");
 
-  let m = clean.match(/^(?:(?:EMPALME|EMP)(?:\s*R\s*A)?\s+|E\s*)([A-Z]{3,4})\s*(\d{1,2})$/);
+  // Formato completo RA con prefijo oficial (ej. "RA VPLA 04", "E VPLA 04")
+  let m = clean.match(/^(?:(?:EMPALME|EMP)(?:\s*R\s*A)?\s+|RA\s+(?:E\s+)?|E\s*)([A-Z]{3,4})\s*(\d{1,2})$/);
   if (m && obtenerPrefijosDxfSeguro().includes(m[1])) {
     const n2 = Number(m[2]);
-    if (n2 >= 1 && n2 <= 99) return `E-${m[1]}-${pad2(n2)}`;
+    if (n2 >= 1 && n2 <= 99) return { codigo: `E-${m[1]}-${pad2(n2)}`, raNum: null };
   }
 
-  m = clean.match(/^(?:(?:EMPALME|EMP)(?:\s*R\s*D)?|RD|E)\s+(\d{1,2})\s+(\d{1,2})$/);
+  // Formato corto RA (ej. "RA E-04", "RA E 04", "RA 4")
+  m = clean.match(/^RA\s+(?:E\s*)?(\d{1,2})$/);
   if (m) {
-    const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return `E-${pad2(n1)}-${pad2(n2)}`;
-  }
-  m = clean.match(/^E(\d{2})(\d{2})$/);
-  if (m) {
-    const n1 = Number(m[1]), n2 = Number(m[2]);
-    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return `E-${m[1]}-${m[2]}`;
+    const n2 = Number(m[1]);
+    if (n2 >= 1 && n2 <= 99) {
+      if (Array.isArray(pueblosFiltro) && pueblosFiltro.length === 1) {
+        const pref = obtenerPrefijoDePueblo(pueblosFiltro[0]);
+        return { codigo: `E-${pref}-${pad2(n2)}`, raNum: n2 };
+      }
+      return { codigo: null, raNum: n2 };
+    }
   }
 
+  // Formato corto y largo RD (ej. "RD E-22-12", "RD 22 12", "E 22 12")
+  m = clean.match(/^(?:(?:EMPALME|EMP)(?:\s*R\s*D)?|RD|E)(?:\s+E)?\s+(\d{1,2})\s+(\d{1,2})$/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return { codigo: `E-${pad2(n1)}-${pad2(n2)}`, raNum: null };
+  }
+  m = clean.match(/^(?:RD\s+)?E(\d{2})(\d{2})$/);
+  if (m) {
+    const n1 = Number(m[1]), n2 = Number(m[2]);
+    if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) return { codigo: `E-${m[1]}-${m[2]}`, raNum: null };
+  }
+
+  // Nodo (ej. "Nodo 16", "N 16")
   m = clean.match(/^(?:NODO|N)\s*(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]);
-    if (n1 >= 1 && n1 <= 99) return `N-${pad2(n1)}`;
+    if (n1 >= 1 && n1 <= 99) return { codigo: `N-${pad2(n1)}`, raNum: null };
   }
 
+  // CTO (ej. "CTO 24-39", "24 39", "2439")
   m = clean.match(/^(?:(?:CTO|CAJA)\s+)?(\d{1,2})\s+(\d{1,3})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
-      return `${pad2(n1)}-${n2 < 100 ? pad2(n2) : String(n2)}`;
+      return { codigo: `${pad2(n1)}-${n2 < 100 ? pad2(n2) : String(n2)}`, raNum: null };
     }
   }
 
@@ -891,7 +916,7 @@ function parsearCodigoFlexibleMapa(texto) {
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 999) {
-      return `${m[1]}-${n2 < 100 ? pad2(n2) : String(n2)}`;
+      return { codigo: `${m[1]}-${n2 < 100 ? pad2(n2) : String(n2)}`, raNum: null };
     }
   }
 
@@ -900,12 +925,12 @@ function parsearCodigoFlexibleMapa(texto) {
 
 function analizarConsultaBusquedaMapa(rawQuery) {
   const limpio = String(rawQuery || "").trim();
-  if (!limpio) return { codigo: null, pueblosFiltro: null, etiquetaPueblo: "" };
+  if (!limpio) return { codigo: null, raNum: null, pueblosFiltro: null, etiquetaPueblo: "" };
 
   const raDirecto = normalizarCodigoStrict(limpio);
   if (raDirecto && raDirecto.tipo === "EMPALME_RA" && raDirecto.prefijo) {
     const pRa = obtenerPuebloPorPrefijo(raDirecto.prefijo);
-    return { codigo: raDirecto.codigo, pueblosFiltro: pRa ? [pRa] : null, etiquetaPueblo: pRa || "" };
+    return { codigo: raDirecto.codigo, raNum: null, pueblosFiltro: pRa ? [pRa] : null, etiquetaPueblo: pRa || "" };
   }
 
   const qNorm = normTexto(limpio).replace(/[^a-z0-9]+/g, " ").trim();
@@ -918,7 +943,7 @@ function analizarConsultaBusquedaMapa(rawQuery) {
     const re = new RegExp(`(?:^|\\s)${entry.alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s|$)`);
     if (re.test(resto)) {
       const sinPueblo = resto.replace(re, " ").replace(/\s+/g, " ").trim();
-      if (sinPueblo && parsearCodigoFlexibleMapa(sinPueblo)) {
+      if (sinPueblo && parsearCodigoFlexibleMapa(sinPueblo, entry.pueblos)) {
         pueblosFiltro = entry.pueblos;
         etiquetaPueblo = entry.etiqueta;
         resto = sinPueblo;
@@ -927,38 +952,56 @@ function analizarConsultaBusquedaMapa(rawQuery) {
     }
   }
 
-  const codigo = parsearCodigoFlexibleMapa(resto) || (!pueblosFiltro ? parsearCodigoFlexibleMapa(limpio) : null);
-  return { codigo, pueblosFiltro, etiquetaPueblo };
+  const parsed = parsearCodigoFlexibleMapa(resto, pueblosFiltro) || (!pueblosFiltro ? parsearCodigoFlexibleMapa(limpio, null) : null);
+  return {
+    codigo: parsed ? parsed.codigo : null,
+    raNum: parsed ? parsed.raNum : null,
+    pueblosFiltro,
+    etiquetaPueblo
+  };
 }
 
-function buscarElementoEnDiccionarioPorPueblo(codigoBuscado, pueblosFiltro, refLat, refLng) {
+function buscarElementoEnDiccionarioPorPueblo(codigoBuscado, pueblosFiltro, refLat, refLng, raNumBuscado = null) {
   const porPueblo = (FTTH_STATE.diccionarioGps && FTTH_STATE.diccionarioGps.porPueblo) || {};
   const candidatos = [];
 
   Object.keys(porPueblo).forEach(clave => {
-    const pt = porPueblo[clave]?.[codigoBuscado];
-    if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
-    const puebloReal = resolverPuebloDePuntoDxf(clave, codigoBuscado, pt);
-    if (Array.isArray(pueblosFiltro) && !pueblosFiltro.includes(puebloReal)) return;
+    const mapa = porPueblo[clave] || {};
+    const codigosAProbar = codigoBuscado ? [codigoBuscado] : Object.keys(mapa);
 
-    const prioPueblo = Array.isArray(pueblosFiltro) ? pueblosFiltro.indexOf(puebloReal) : 0;
-    const d = (typeof refLat === "number" && typeof refLng === "number")
-      ? distanciaMetros(refLat, refLng, pt.lat, pt.lng)
-      : 0;
+    codigosAProbar.forEach(cod => {
+      const pt = mapa[cod];
+      if (!pt || typeof pt.lat !== "number" || typeof pt.lng !== "number") return;
 
-    candidatos.push({
-      key: `${puebloReal}|${codigoBuscado}`,
-      pueblo: puebloReal,
-      codigo: codigoBuscado,
-      lat: pt.lat,
-      lng: pt.lng,
-      tipo: pt.tipo || "CTO",
-      nodo: pt.nodo || "",
-      numNodo: pt.numNodo,
-      emp: pt.emp || "",
-      dist: d,
-      prioPueblo,
-      esOficial: esPuebloOficial(clave) ? 0 : 1
+      if (!codigoBuscado && raNumBuscado !== null) {
+        const tipoPt = pt.tipo || (normalizarCodigoStrict(cod)?.tipo) || "";
+        if (tipoPt !== "EMPALME_RA") return;
+        const nCaja = typeof pt.numCaja === "number" ? pt.numCaja : (normalizarCodigoStrict(cod)?.numCaja || 0);
+        if (nCaja !== raNumBuscado) return;
+      }
+
+      const puebloReal = resolverPuebloDePuntoDxf(clave, cod, pt);
+      if (Array.isArray(pueblosFiltro) && !pueblosFiltro.includes(puebloReal)) return;
+
+      const prioPueblo = Array.isArray(pueblosFiltro) ? pueblosFiltro.indexOf(puebloReal) : 0;
+      const d = (typeof refLat === "number" && typeof refLng === "number")
+        ? distanciaMetros(refLat, refLng, pt.lat, pt.lng)
+        : 0;
+
+      candidatos.push({
+        key: `${puebloReal}|${cod}`,
+        pueblo: puebloReal,
+        codigo: cod,
+        lat: pt.lat,
+        lng: pt.lng,
+        tipo: pt.tipo || "CTO",
+        nodo: pt.nodo || "",
+        numNodo: pt.numNodo,
+        emp: pt.emp || "",
+        dist: d,
+        prioPueblo,
+        esOficial: esPuebloOficial(clave) ? 0 : 1
+      });
     });
   });
 
@@ -972,14 +1015,14 @@ async function buscarDireccionEnMapa() {
   const q = String(inp ? inp.value : "").trim();
   if (!q || !_leafletMap) return;
 
-  const { codigo, pueblosFiltro, etiquetaPueblo } = analizarConsultaBusquedaMapa(q);
+  const { codigo, raNum, pueblosFiltro, etiquetaPueblo } = analizarConsultaBusquedaMapa(q);
 
-  if (codigo) {
+  if (codigo || raNum !== null) {
     const center = _leafletMap.getCenter();
     const refLat = FTTH_STATE.gpsLive.ok ? FTTH_STATE.gpsLive.lat : center.lat;
     const refLng = FTTH_STATE.gpsLive.ok ? FTTH_STATE.gpsLive.lng : center.lng;
 
-    const encontrado = buscarElementoEnDiccionarioPorPueblo(codigo, pueblosFiltro, refLat, refLng);
+    const encontrado = buscarElementoEnDiccionarioPorPueblo(codigo, pueblosFiltro, refLat, refLng, raNum);
     if (encontrado) {
       if (_nodoAislado) {
         const nEnc = obtenerNumNodoDeItemMapa(encontrado);
@@ -1007,7 +1050,8 @@ async function buscarDireccionEnMapa() {
     }
 
     if (pueblosFiltro) {
-      mostrarToast(`${codigo} no está en el plano de ${etiquetaPueblo}`, 3200);
+      const refTxt = codigo || `RA E-${String(raNum).padStart(2, "0")}`;
+      mostrarToast(`${refTxt} no está en el plano de ${etiquetaPueblo}`, 3200);
       inp.blur();
       return;
     }
@@ -1099,7 +1143,7 @@ window.enfocarElementoEnMapa = function (pueblo, codigo, tipo, latOpt = null, ln
 };
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — MAPA-DXF.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.2 — MAPA-DXF.JS (PARTE 2 DE 2)
 // Continuación directa de mapa-dxf.js (pegar inmediatamente debajo de Parte 1/2)
 // Compilador .DXF streaming + gestión de planos en Panel Desarrollador
 // ============================================================================
