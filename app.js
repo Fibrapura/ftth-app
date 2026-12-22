@@ -1,7 +1,8 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — APP.JS (PARTE 1 DE 4)
-// Estado v5.6.1, plegado libre anclado sin saltos, Dock contextual inteligente,
-// arranque, Compartir APK, swipe 3 pestañas, Atrás, cámara y Potencia bidireccional
+// FTTH STUDIO PRO v5.6.2 — APP.JS (PARTE 1 DE 4)
+// Estado v5.6.2 (3/3 en Nodos/Empalmes), plegado libre anclado sin saltos,
+// Dock contextual (.btn-ui-secondary/.btn-ui-done), arranque, Compartir APK,
+// swipe 3 pestañas, Atrás, cámara y Potencia bidireccional
 // ============================================================================
 
 const VENTANA_AGRUPACION_MS = 45 * 60000;
@@ -82,8 +83,8 @@ const VISTAS_CTO = [
 
 const VISTAS_NO_CTO = [
   { val: "Abierta", short: "Abi", opcional: false },
-  { val: "Panorámica", short: "Pan", opcional: false },
-  { val: "Cerrada", short: "Cer", opcional: true }
+  { val: "Cerrada", short: "Cer", opcional: false },
+  { val: "Panorámica", short: "Pan", opcional: false }
 ];
 
 function escapeJsAttr(str) {
@@ -288,7 +289,7 @@ function renderDockContextual() {
         <span class="cajas-dock-hint">1 toque Cámara · Mantén Galería</span>
       </div>
       ${construirHtmlBarraVistas(target, target.tipo, true)}
-      <button type="button" class="btn-gal-compact" onclick="abrirGaleriaEnCard('${target.id}')">
+      <button type="button" class="btn-ui-secondary btn-gal-dock" onclick="abrirGaleriaEnCard('${target.id}')">
         🖼️ Añadir desde galería
       </button>
     </div>
@@ -1782,7 +1783,6 @@ function usarFotoPotenciaTambienComo(cardId, origenTipo, origenId, vistaDestino)
     const dbmPrevio = orig.lecturaDbm || "";
     const escaneadoPrevio = Boolean(orig.dbmEscaneado || dbmPrevio);
 
-    // La foto original pasa a Abierta/Cerrada y se vincula automáticamente su copia Potencia con el dBm ya leído
     orig.vista = vistaDestino;
     orig.vistaFijadaManual = true;
     orig.driveDecision = "";
@@ -1858,7 +1858,6 @@ function usarFotoPotenciaTambienComo(cardId, origenTipo, origenId, vistaDestino)
       return;
     }
 
-    // Mismo contrato makeCopy (sourceCloudFileId -> sourceFileId) 100 % compatible con APK v5.5
     card.fotos.push({
       id: generarUid("f"),
       clientUploadId: generarUid("up"),
@@ -2019,10 +2018,10 @@ async function ejecutarCerrarCajaConfirmada() {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — APP.JS (PARTE 2 DE 4)
+// FTTH STUDIO PRO v5.6.2 — APP.JS (PARTE 2 DE 4)
 // Continuación directa de app.js (pegar inmediatamente debajo de Parte 1/4)
 // Tarjetas, compresión silenciosa + rawBlobId, barrera dura 25-30m / 45 min,
-// validación cruzada OCR+GPS+DXF/obra nueva, auto-curación Drive y consolidación
+// validación cruzada OCR+GPS+DXF/obra nueva (autoridad Cerrada), Drive y consolidación
 // ============================================================================
 
 // ==================== CREACIÓN DE TARJETAS, BLOBS Y COMPRESIÓN SILENCIOSA ====================
@@ -2547,8 +2546,9 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
     expandirYEnfocarTarjeta(cardAterrizaje.id);
   }
 
-  const cicloCto = ["Cerrada", "Abierta", "Potencia", "Panorámica"];
-  const cicloNoCto = ["Abierta", "Panorámica", "Cerrada"];
+  // Orden unificado v5.6.2 (CTO: Abierta · Cerrada · Potencia · Panorámica | Nodo/Emp: Abierta · Cerrada · Panorámica)
+  const cicloCto = ["Abierta", "Cerrada", "Potencia", "Panorámica"];
+  const cicloNoCto = ["Abierta", "Cerrada", "Panorámica"];
 
   const libresEnCard = card => {
     const orden = (!card || esElementoConPotencia(card.tipo)) ? cicloCto : cicloNoCto;
@@ -2818,6 +2818,7 @@ async function procesarListaDeArchivos(files, origen, vistaFija, exifOverrides) 
 
   const paraOcr = fotosListas.filter(f => !(f.vistaFijadaManual && f.vista === "Panorámica"));
   if (paraOcr.length > 0) {
+    // Autoridad de Cerrada: siempre se procesa primero en la cola OCR
     const prioOcr = f => {
       if (f.vista === "Cerrada") return 0;
       if (f.vista === "Abierta") return 1;
@@ -4460,10 +4461,10 @@ function aplicarCandidatoCercano(cardId, codigo) {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — APP.JS (PARTE 3 DE 4)
+// FTTH STUDIO PRO v5.6.2 — APP.JS (PARTE 3 DE 4)
 // Continuación directa de app.js (pegar inmediatamente debajo de Parte 2/4)
-// Numeración vistas, menús flotantes (Potencia bidireccional), modal duplicados,
-// renderizado 📸 Cajas (plegado libre + Dock), banner GPS, ruleta y Zoom
+// Numeración vistas, menús flotantes, #dupDriveFotoModal clicable directo,
+// progreso 3/3, nueva cabecera 2 filas sin ✕, 4 tipos de botón, ruleta y Zoom
 // ============================================================================
 
 // ==================== JERARQUÍA ESTRICTA DE NUMERACIÓN DE VISTAS (1 vs 1, 2, 3...) ====================
@@ -4694,7 +4695,14 @@ function abrirDotsTarjeta(event, cardId) {
   items.push({
     label: "✕ Cerrar esta caja",
     danger: true,
-    onClick: () => pedirConfirmacionCerrarCaja(card.id)
+    onClick: () => {
+      if (nNuevas > 0) {
+        pedirConfirmacionCerrarCaja(card.id);
+      } else {
+        APP_DATA.cardPendienteCerrarId = card.id;
+        ejecutarCerrarCajaConfirmada();
+      }
+    }
   });
 
   abrirMenuDotsFlotante(event, `card_${card.id}`, items);
@@ -4822,13 +4830,12 @@ function abrirMenuSelectorVista(event, cardId, fotoId, esCloud = false) {
       const totalEnVista = conteoCard[v.val] || 0;
       const ocupadaPorOtra = !esActual && totalEnVista > 0;
       const numSiguiente = totalEnVista + 1;
-      const lblOpcional = v.opcional ? ` <span class="vf-opt-tag">(opcional)</span>` : "";
 
       if (esActual) {
         html += `
           <div class="vf-row">
             <button type="button" class="vf-main is-current" onclick="event.stopPropagation(); cerrarMenuSelectorVista()">
-              <span>✓ ${escapeHtml(v.val)}${lblOpcional}</span>
+              <span>✓ ${escapeHtml(v.val)}</span>
             </button>
           </div>
         `;
@@ -4836,7 +4843,7 @@ function abrirMenuSelectorVista(event, cardId, fotoId, esCloud = false) {
         html += `
           <div class="vf-row">
             <button type="button" class="vf-main" onclick="event.stopPropagation(); cambiarVistaDesdeSelector('${card.id}', '${foto.id}', '${v.val}', 'swap')">
-              <span>${escapeHtml(v.val)}${lblOpcional}</span>
+              <span>${escapeHtml(v.val)}</span>
               <span class="vf-swap-tag">⇄</span>
             </button>
             <button type="button" class="vf-add-btn" title="Añadir como ${numSiguiente}ª foto de ${v.val}" onclick="event.stopPropagation(); cambiarVistaDesdeSelector('${card.id}', '${foto.id}', '${v.val}', 'add')">+${numSiguiente}ª</button>
@@ -4846,7 +4853,7 @@ function abrirMenuSelectorVista(event, cardId, fotoId, esCloud = false) {
         html += `
           <div class="vf-row">
             <button type="button" class="vf-main" onclick="event.stopPropagation(); cambiarVistaDesdeSelector('${card.id}', '${foto.id}', '${v.val}', 'set')">
-              <span>${escapeHtml(v.val)}${lblOpcional}</span>
+              <span>${escapeHtml(v.val)}</span>
             </button>
           </div>
         `;
@@ -4933,7 +4940,7 @@ function cambiarVistaDesdeSelector(cardId, fotoId, nuevaVista, modo) {
   }
 }
 
-// ==================== MODAL DEDICADO DUPLICADO EN DRIVE (LIMPIO Y 100 % LEGIBLE) ====================
+// ==================== MODAL DEDICADO DUPLICADO EN DRIVE (MINIATURAS CLICABLES DIRECTAS) ====================
 function abrirModalDupDriveFoto(cardId, fotoId) {
   cerrarFlotantes();
   const card = buscarTarjetaPorId(cardId);
@@ -4959,10 +4966,13 @@ function abrirModalDupDriveFoto(cardId, fotoId) {
 
   const titEl = document.getElementById("dupModalTitle");
   const subEl = document.getElementById("dupModalSub");
+  const boxNueva = document.getElementById("dupModalBoxNueva");
   const imgNueva = document.getElementById("dupModalImgNueva");
+  const hintNueva = document.getElementById("dupModalZoomHintNueva");
+  const boxActual = document.getElementById("dupModalBoxActual");
   const imgActual = document.getElementById("dupModalImgActual");
+  const hintActual = document.getElementById("dupModalZoomHintActual");
   const phActual = document.getElementById("dupModalImgActualPlaceholder");
-  const btnVer = document.getElementById("dupModalBtnVerGrande");
   const btnSust = document.getElementById("dupModalBtnSustituir");
   const btnMant = document.getElementById("dupModalBtnMantener");
 
@@ -4971,12 +4981,14 @@ function abrirModalDupDriveFoto(cardId, fotoId) {
   if (subEl) subEl.textContent = `${tituloCard} · ${foto.vista}${card.pueblo ? ` (${card.pueblo})` : ""}`;
 
   const srcNueva = obtenerSrcFotoLocal(foto);
-  if (imgNueva) {
-    imgNueva.src = srcNueva;
-    imgNueva.onclick = () => {
-      if (srcNueva) abrirZoomSimple(srcNueva, `Nueva · ${tituloCard} · ${foto.vista}`);
-    };
+  if (imgNueva) imgNueva.src = srcNueva;
+  if (boxNueva) {
+    boxNueva.disabled = !srcNueva;
+    boxNueva.onclick = srcNueva
+      ? () => abrirZoomSimple(srcNueva, `Nueva · ${tituloCard} · ${foto.vista}`)
+      : null;
   }
+  if (hintNueva) hintNueva.style.display = srcNueva ? "inline-flex" : "none";
 
   if (btnSust) btnSust.classList.toggle("is-selected", foto.driveDecision === "sustituir");
   if (btnMant) {
@@ -4987,40 +4999,42 @@ function abrirModalDupDriveFoto(cardId, fotoId) {
   const fidDrive = APP_DATA.dupDriveModalCtx.fileIdDrive;
   const fnameDrive = APP_DATA.dupDriveModalCtx.fileNameDrive;
 
-  if (btnVer) {
-    btnVer.style.display = fidDrive ? "inline-flex" : "none";
-    btnVer.onclick = () => verFotoActualDuplicado(fidDrive, fnameDrive);
-  }
+  const aplicarDriveCargada = (b64) => {
+    if (!imgActual || !phActual || !boxActual) return;
+    imgActual.src = b64;
+    imgActual.style.display = "block";
+    phActual.style.display = "none";
+    boxActual.disabled = false;
+    boxActual.onclick = () => abrirZoomSimple(b64, `Actual en Drive · ${fnameDrive || tituloCard}`);
+    if (hintActual) hintActual.style.display = "inline-flex";
+  };
 
-  if (imgActual && phActual) {
-    const cached = fidDrive ? (APP_DATA.driveThumbUrls.get(fidDrive) || "") : "";
-    if (cached) {
-      imgActual.src = cached;
-      imgActual.style.display = "block";
-      imgActual.onclick = () => abrirZoomSimple(cached, `Actual en Drive · ${fnameDrive}`);
-      phActual.style.display = "none";
-    } else {
-      imgActual.src = "";
-      imgActual.style.display = "none";
-      phActual.style.display = "block";
-      phActual.textContent = navigator.onLine ? "Cargando..." : "Sin vista previa (offline)";
+  const aplicarDriveNoDisponible = (texto) => {
+    if (!imgActual || !phActual || !boxActual) return;
+    imgActual.src = "";
+    imgActual.style.display = "none";
+    phActual.style.display = "block";
+    phActual.textContent = texto;
+    boxActual.disabled = true;
+    boxActual.onclick = null;
+    if (hintActual) hintActual.style.display = "none";
+  };
 
-      if (fidDrive && navigator.onLine) {
-        obtenerImagenDriveCacheada(fidDrive).then(b64 => {
-          if (!APP_DATA.dupDriveModalCtx || APP_DATA.dupDriveModalCtx.fileIdDrive !== fidDrive) return;
-          if (b64) {
-            imgActual.src = b64;
-            imgActual.style.display = "block";
-            imgActual.onclick = () => abrirZoomSimple(b64, `Actual en Drive · ${fnameDrive}`);
-            phActual.style.display = "none";
-          } else {
-            phActual.textContent = "Sin vista previa";
-          }
-        }).catch(() => {
-          if (phActual) phActual.textContent = "Sin vista previa";
-        });
-      }
-    }
+  const cached = fidDrive ? (APP_DATA.driveThumbUrls.get(fidDrive) || "") : "";
+  if (cached) {
+    aplicarDriveCargada(cached);
+  } else if (fidDrive && navigator.onLine) {
+    aplicarDriveNoDisponible("Cargando...");
+    obtenerImagenDriveCacheada(fidDrive).then(b64 => {
+      if (!APP_DATA.dupDriveModalCtx || APP_DATA.dupDriveModalCtx.fileIdDrive !== fidDrive) return;
+      if (b64) aplicarDriveCargada(b64);
+      else aplicarDriveNoDisponible("Sin vista previa");
+    }).catch(() => {
+      if (!APP_DATA.dupDriveModalCtx || APP_DATA.dupDriveModalCtx.fileIdDrive !== fidDrive) return;
+      aplicarDriveNoDisponible("Sin vista previa");
+    });
+  } else {
+    aplicarDriveNoDisponible(navigator.onLine ? "Sin vista previa" : "Sin vista previa (offline)");
   }
 
   abrirModalResetScroll("dupDriveFotoModal");
@@ -5040,7 +5054,7 @@ async function resolverModalDupDriveFoto(accion) {
   await aplicarDecisionDupFotoEnMiniatura(ctx.cardId, ctx.fotoId, accion);
 }
 
-// ==================== RENDERIZADO UNIFICADO DE 📸 CAJAS (PLEGADO LIBRE + DOCK CONTEXTUAL) ====================
+// ==================== RENDERIZADO UNIFICADO DE 📸 CAJAS (3/3 · CABECERA 2 FILAS SIN ✕ · 4 TIPOS) ====================
 function evaluarProgresoLocalTarjeta(card) {
   const hechasSet = obtenerVistasHechasDeCard(card);
   if (esElementoConPotencia(card.tipo)) {
@@ -5061,29 +5075,33 @@ function evaluarProgresoLocalTarjeta(card) {
     };
   }
 
+  // Nodos y Empalmes (R.A. y R.D.): Abierta + Cerrada + Panorámica obligatorias (3/3)
   const faltan = [];
   if (!hechasSet.has("Abierta")) faltan.push("Abierta");
+  if (!hechasSet.has("Cerrada")) faltan.push("Cerrada");
   if (!hechasSet.has("Panorámica")) faltan.push("Panorámica");
-  const hechas = 2 - faltan.length;
+  const hechas = 3 - faltan.length;
   const completo = faltan.length === 0;
   return {
     ok: completo,
     completo,
     hechas,
-    total: 2,
+    total: 3,
     faltan,
     texto: completo ? "Completa" : textoFaltanVistas(faltan)
   };
 }
 
 function construirHtmlTituloBotonCard(card) {
+  const tipoLbl = etiquetaTipoElemento(card.tipo);
   if (!card.codigo) {
-    return `<span class="title-type-part">${escapeHtml(etiquetaTipoElemento(card.tipo))}  </span><span class="title-code-part is-missing">Sin código</span>`;
+    return `<span class="title-type-part">${escapeHtml(tipoLbl)} </span><span class="title-code-part is-missing">Sin código</span>`;
   }
   if (card.tipo === "CTO") {
     return `<span class="title-code-part">${escapeHtml(formatearCodigoVisible("CTO", card.codigo))}</span>`;
   }
-  return `<span class="title-type-part">${escapeHtml(etiquetaTipoElemento(card.tipo))}  </span><span class="title-code-part">${escapeHtml(card.codigo)}</span>`;
+  const parteCod = formatearParteCodigoCorto(card.tipo, card.codigo);
+  return `<span class="title-type-part">${escapeHtml(tipoLbl)} </span><span class="title-code-part">${escapeHtml(parteCod)}</span>`;
 }
 
 function construirHtmlBarraVistas(cardOrNull, tipoFallback = "CTO", desdeDock = false) {
@@ -5096,11 +5114,11 @@ function construirHtmlBarraVistas(cardOrNull, tipoFallback = "CTO", desdeDock = 
 
   const botonesHtml = vistas.map(v => {
     const n = conteo[v.val] || 0;
-    const loadedCls = n > 0 ? " loaded" : "";
+    const baseBtnCls = n > 0 ? "btn-ui-done loaded" : "btn-ui-secondary";
     if (n > 0) hayVerde = true;
     const lbl = n >= 2 ? `${v.val} ×${n}` : v.val;
     return `
-      <button type="button" class="btn-cam-direct js-cam-vista-btn${loadedCls}" data-vista="${v.val}"${cidAttr} oncontextmenu="return false">
+      <button type="button" class="${baseBtnCls} btn-cam-direct js-cam-vista-btn" data-vista="${v.val}"${cidAttr} oncontextmenu="return false">
         <span class="hold-progress"></span>
         <span class="cam-icon">📷</span>
         <span class="cam-lbl">${escapeHtml(lbl)}</span>
@@ -5138,8 +5156,10 @@ function construirHtmlTiraDupDrive(card, f) {
   if (dec === "sustituir") labelTxt = "🔄 Sustituirá";
   else if (dec === "mantener") labelTxt = `➕ Como ${sigNum}ª`;
 
+  const toneCls = dec ? "btn-ui-secondary" : "btn-ui-warn";
+
   return `
-    <button type="button" class="drive-dup-trigger${dec ? " is-resolved" : ""}" onclick="event.stopPropagation(); abrirModalDupDriveFoto('${card.id}', '${f.id}')">
+    <button type="button" class="${toneCls} drive-dup-trigger" onclick="event.stopPropagation(); abrirModalDupDriveFoto('${card.id}', '${f.id}')">
       <span>${escapeHtml(labelTxt)}</span>
       <span class="drive-dup-trigger-caret">▾</span>
     </button>
@@ -5196,7 +5216,7 @@ function construirHtmlThumbLocal(card, f) {
   const dupTriggerHtml = construirHtmlTiraDupDrive(card, f);
 
   const repetirBorrosaHtml = f.esBorrosa
-    ? `<button type="button" class="btn-repetir-borrosa" onclick="event.stopPropagation(); repetirFotoBorrosa('${card.id}', '${f.id}')">📷 Repetir foto</button>`
+    ? `<button type="button" class="btn-ui-warn btn-ui-xs btn-repetir-borrosa" onclick="event.stopPropagation(); repetirFotoBorrosa('${card.id}', '${f.id}')">📷 Repetir foto</button>`
     : "";
 
   const cardClasses = ["thumb-card"];
@@ -5234,6 +5254,7 @@ function actualizarMiniaturaUnicaDOM(card, fotoObj) {
   if (nuevo) wrap.replaceWith(nuevo);
 }
 
+// Tarjeta plegada: 1 sola línea limpia ([Icono Diseño 3] + <Código corto> + 📍 Pueblo + ▾)
 function construirDomTarjetaCompacta(card) {
   const el = document.createElement("div");
   el.id = `cardDom_${card.id}`;
@@ -5243,21 +5264,17 @@ function construirDomTarjetaCompacta(card) {
 
   const prog = evaluarProgresoLocalTarjeta(card);
   const iconoHtml = construirIconoDiseno3Html(card.tipo, prog, { small: false });
-  const codVis = card.codigo ? formatearCodigoVisible(card.tipo, card.codigo) : `${etiquetaTipoElemento(card.tipo)} Sin código`;
-  const nNuevas = card.fotos.filter(f => !f.cargando).length;
-  const resumenPartes = [];
-  if (card.pueblo) resumenPartes.push(card.pueblo);
-  resumenPartes.push(prog.completo ? "Completa" : prog.texto);
+  const codVis = formatearCodigoVisible(card.tipo, card.codigo);
+  const puebloTxt = card.pueblo ? `📍 ${card.pueblo}` : "⚠️ Sin pueblo";
 
   el.innerHTML = `
     <div class="card-compact-row">
       ${iconoHtml}
       <div class="card-compact-main">
         <span class="card-compact-code${card.codigo ? "" : " is-missing"}">${escapeHtml(codVis)}</span>
-        <span class="card-compact-summary">${escapeHtml(resumenPartes.join(" · "))}</span>
+        <span class="card-compact-summary">${escapeHtml(puebloTxt)}</span>
       </div>
       <div class="card-compact-right">
-        <span class="card-compact-count">${nNuevas}</span>
         <span class="card-compact-chev">▾</span>
       </div>
     </div>
@@ -5265,6 +5282,9 @@ function construirDomTarjetaCompacta(card) {
   return el;
 }
 
+// Tarjeta desplegada: nueva cabecera de 2 filas exactas sin botón ✕
+// Fila 1: <Código corto> | 🔄 Releer | ⋮
+// Fila 2: [Icono Diseño 3] | 📍 Pueblo ▾ | ▴
 function construirDomTarjetaExpandida(card, cloudParaCargar) {
   const el = document.createElement("div");
   const esFocoDock = APP_DATA.focusedCardId === card.id;
@@ -5275,7 +5295,7 @@ function construirDomTarjetaExpandida(card, cloudParaCargar) {
 
   const ruletaOpen = APP_DATA.ruletaAbiertaCardId === card.id;
   const estadoPueblo = card.pueblo ? `📍 ${card.pueblo}` : "⚠️ Elegir pueblo";
-  const clasePueblo = card.pueblo ? "pueblo-pill" : "pueblo-pill sin-gps";
+  const clasePueblo = card.pueblo ? "btn-ui-secondary pueblo-pill" : "btn-ui-warn pueblo-pill sin-gps";
   const menuPuebloId = `menuPueblo_${card.id}`;
   const reqTxt = evaluarProgresoLocalTarjeta(card);
   const iconoHtml = construirIconoDiseno3Html(card.tipo, reqTxt, { small: false });
@@ -5285,27 +5305,25 @@ function construirDomTarjetaExpandida(card, cloudParaCargar) {
 
   let html = `
     <div class="element-header">
-      <div class="eh-code">
-        ${iconoHtml}
-        <button type="button" id="titleBtn_${card.id}" class="element-title-btn ${ruletaOpen ? "open" : ""}" onclick="event.stopPropagation(); enfocarTarjetaEnDock('${card.id}'); toggleRuletaCodigo('${card.id}')">
+      <div class="eh-row-1">
+        <button type="button" id="titleBtn_${card.id}" class="btn-ui-secondary element-title-btn ${ruletaOpen ? "open" : ""}" onclick="event.stopPropagation(); enfocarTarjetaEnDock('${card.id}'); toggleRuletaCodigo('${card.id}')">
           ${construirHtmlTituloBotonCard(card)}
         </button>
+
+        <button type="button" id="btnReleer_${card.id}" class="btn-ui-secondary btn-ia-mini ${leyendoAhora ? "is-reading" : ""}" onclick="event.stopPropagation(); enfocarTarjetaEnDock('${card.id}'); leerTarjetaConIA('${card.id}')" title="Releer fotos nuevas">${leyendoAhora ? "⚡ Leyendo..." : "🔄 Releer"}</button>
+
+        <button type="button" class="btn-ui-secondary btn-ui-icon js-dots-trigger" onclick="enfocarTarjetaEnDock('${card.id}'); abrirDotsTarjeta(event, '${card.id}')" title="Opciones de caja">⋮</button>
       </div>
 
-      <div class="eh-pueblo relative">
-        <button type="button" class="${clasePueblo}" onclick="abrirMenuPueblo(event, '${menuPuebloId}', 'CARD:${card.id}')">${escapeHtml(estadoPueblo)} ▾</button>
-        <div id="${menuPuebloId}" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
-      </div>
+      <div class="eh-row-2">
+        ${iconoHtml}
 
-      <div class="eh-releer">
-        <button type="button" id="btnReleer_${card.id}" class="btn-ia-mini ${leyendoAhora ? "is-reading" : ""}" onclick="event.stopPropagation(); enfocarTarjetaEnDock('${card.id}'); leerTarjetaConIA('${card.id}')" title="Releer fotos nuevas">${leyendoAhora ? "⚡ Leyendo..." : "🔄 Releer"}</button>
-      </div>
+        <div class="eh-pueblo-wrap">
+          <button type="button" class="${clasePueblo}" onclick="abrirMenuPueblo(event, '${menuPuebloId}', 'CARD:${card.id}')">${escapeHtml(estadoPueblo)} ▾</button>
+          <div id="${menuPuebloId}" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
+        </div>
 
-      <div class="eh-close">
-        <button type="button" class="btn-card-menu" onclick="enfocarTarjetaEnDock('${card.id}'); abrirDotsTarjeta(event, '${card.id}')" title="Opciones de caja">⋮</button>
-        <button type="button" class="btn-card-toggle" onclick="event.stopPropagation(); toggleExpandCard('${card.id}')" title="Plegar caja">▴</button>
-        <span class="eh-close-sep" aria-hidden="true"></span>
-        <button type="button" class="btn-close-card" onclick="event.stopPropagation(); pedirConfirmacionCerrarCaja('${card.id}')" title="Cerrar caja">✕</button>
+        <button type="button" class="btn-ui-secondary btn-ui-icon" onclick="event.stopPropagation(); toggleExpandCard('${card.id}')" title="Plegar caja">▴</button>
       </div>
     </div>
   `;
@@ -5326,7 +5344,7 @@ function construirDomTarjetaExpandida(card, cloudParaCargar) {
         <div class="text-[10.5px] font-bold ds-accent-soft mb-1.5">📍 Varias cajas cerca</div>
         <div class="flex flex-wrap gap-1.5">
           ${card.candidatosCercanos.map(c =>
-            `<button type="button" class="cand-chip" onclick="event.stopPropagation(); aplicarCandidatoCercano('${card.id}', '${escapeJsAttr(c.codigo)}')">${escapeHtml(formatearCodigoVisible(c.tipo, c.codigo))} · ${c.dist}m</button>`
+            `<button type="button" class="btn-ui-secondary btn-ui-xs btn-pill font-mono" onclick="event.stopPropagation(); aplicarCandidatoCercano('${card.id}', '${escapeJsAttr(c.codigo)}')">${escapeHtml(formatearCodigoVisible(c.tipo, c.codigo))} · ${c.dist}m</button>`
           ).join("")}
         </div>
       </div>
@@ -5352,8 +5370,8 @@ function construirDomTarjetaExpandida(card, cloudParaCargar) {
       <div class="mal-rotulada-box">
         <div class="font-semibold leading-snug mb-2">${tituloAlerta}</div>
         <div class="grid grid-cols-2 gap-1.5">
-          <button type="button" class="choice-btn selected" onclick="event.stopPropagation(); resolverMalRotuladaUsarPlano('${card.id}', '${escapeJsAttr(al.dxfCodigo)}')">Usar ${escapeHtml(visDxf)} (plano)</button>
-          <button type="button" class="choice-btn" onclick="event.stopPropagation(); resolverMalRotuladaMantenerEtiqueta('${card.id}')">Mantener ${escapeHtml(visOcr)} (etiqueta)</button>
+          <button type="button" class="btn-ui-secondary btn-ui-xs btn-block is-selected" onclick="event.stopPropagation(); resolverMalRotuladaUsarPlano('${card.id}', '${escapeJsAttr(al.dxfCodigo)}')">Usar ${escapeHtml(visDxf)} (plano)</button>
+          <button type="button" class="btn-ui-secondary btn-ui-xs btn-block" onclick="event.stopPropagation(); resolverMalRotuladaMantenerEtiqueta('${card.id}')">Mantener ${escapeHtml(visOcr)} (etiqueta)</button>
         </div>
       </div>
     `;
@@ -5404,7 +5422,7 @@ function construirDomTarjetaExpandida(card, cloudParaCargar) {
 
   if (APP_DATA.cards.length > 1 && nNuevas > 0) {
     html += `
-      <button type="button" class="btn-card-upload" onclick="event.stopPropagation(); abrirConfirmacionSubida('${card.id}')">
+      <button type="button" class="btn-ui-primary btn-block mt-2.5" onclick="event.stopPropagation(); abrirConfirmacionSubida('${card.id}')">
         ☁️ Subir solo esta caja (${plural(nNuevas, "foto", "fotos")})
       </button>
     `;
@@ -5425,10 +5443,10 @@ function construirDomBloqueHuerfanas() {
   const bulkBtns = [];
   if (activa) {
     const titAct = formatearTituloElemento(activa.tipo, activa.codigo);
-    bulkBtns.push(`<button type="button" class="small-btn is-accent" onclick="asignarTodasHuerfanasACard('${activa.id}')">↪️ Todas a ${escapeHtml(titAct)}</button>`);
+    bulkBtns.push(`<button type="button" class="btn-ui-secondary btn-ui-xs" onclick="asignarTodasHuerfanasACard('${activa.id}')">↪️ Todas a ${escapeHtml(titAct)}</button>`);
   }
-  bulkBtns.push(`<button type="button" class="small-btn" onclick="asignarTodasHuerfanasANuevaCaja()">➕ Nueva caja con todas</button>`);
-  bulkBtns.push(`<button type="button" class="small-btn is-danger" onclick="descartarTodasHuerfanas()">🗑️ Descartar</button>`);
+  bulkBtns.push(`<button type="button" class="btn-ui-secondary btn-ui-xs" onclick="asignarTodasHuerfanasANuevaCaja()">➕ Nueva caja con todas</button>`);
+  bulkBtns.push(`<button type="button" class="btn-ui-danger btn-ui-xs" onclick="descartarTodasHuerfanas()">🗑️ Descartar</button>`);
 
   const tilesHtml = lista.map(f => {
     const src = obtenerSrcFotoLocal(f);
@@ -5436,8 +5454,8 @@ function construirDomBloqueHuerfanas() {
       <div class="orphan-tile">
         <img src="${src}" onclick="abrirZoomHuerfanas('${f.id}')" />
         <div class="orphan-tile-bar">
-          <button type="button" class="orphan-tile-btn" onclick="abrirMenuAsignarHuerfana(event, '${f.id}')">↪️ Asignar</button>
-          <button type="button" class="orphan-tile-del" title="Descartar" onclick="descartarHuerfana('${f.id}')">✕</button>
+          <button type="button" class="btn-ui-secondary orphan-tile-btn" onclick="abrirMenuAsignarHuerfana(event, '${f.id}')">↪️ Asignar</button>
+          <button type="button" class="btn-ui-danger orphan-tile-del" title="Descartar" onclick="descartarHuerfana('${f.id}')">✕</button>
         </div>
       </div>
     `;
@@ -5495,15 +5513,15 @@ function renderTarjetas() {
         ? `
           <div class="gps-detected-banner">
             <div class="gps-detected-top">
-              ${construirIconoDiseno3Html(gpsDet.tipo, { hechas: 0, total: esElementoConPotencia(gpsDet.tipo) ? 4 : 2 }, { emp: gpsDet.emp })}
+              ${construirIconoDiseno3Html(gpsDet.tipo, { hechas: 0, total: esElementoConPotencia(gpsDet.tipo) ? 4 : 3 }, { emp: gpsDet.emp })}
               <div class="min-w-0 flex-1">
                 <div class="gps-detected-code truncate">${escapeHtml(formatearTituloElemento(gpsDet.tipo, gpsDet.codigo))}</div>
                 <div class="gps-detected-meta truncate">📍 ${escapeHtml(gpsDet.pueblo)} · a ${gpsDet.dist} m</div>
               </div>
             </div>
             <div class="gps-detected-actions">
-              <button type="button" class="small-btn is-accent !py-2" onclick="saltarDesdeCajasAMapa('${escapeJsAttr(gpsDet.pueblo)}', '${escapeJsAttr(gpsDet.codigo)}', '${escapeJsAttr(gpsDet.tipo)}', ${latArg}, ${lngArg})">📍 Ver en Mapa</button>
-              <button type="button" class="small-btn is-accent !py-2" onclick="iniciarCompletarElemento('${escapeJsAttr(gpsDet.pueblo)}', '${escapeJsAttr(gpsDet.codigo)}', '${escapeJsAttr(gpsDet.tipo)}', ${latArg}, ${lngArg})">📸 Abrir ficha</button>
+              <button type="button" class="btn-ui-secondary btn-ui-sm btn-block" onclick="saltarDesdeCajasAMapa('${escapeJsAttr(gpsDet.pueblo)}', '${escapeJsAttr(gpsDet.codigo)}', '${escapeJsAttr(gpsDet.tipo)}', ${latArg}, ${lngArg})">📍 Ver en Mapa</button>
+              <button type="button" class="btn-ui-primary btn-ui-sm btn-block" onclick="iniciarCompletarElemento('${escapeJsAttr(gpsDet.pueblo)}', '${escapeJsAttr(gpsDet.codigo)}', '${escapeJsAttr(gpsDet.tipo)}', ${latArg}, ${lngArg})">📸 Abrir ficha</button>
             </div>
           </div>
         `
@@ -5512,7 +5530,7 @@ function renderTarjetas() {
       emptyEl.innerHTML = `
         ${gpsBannerHtml}
         ${construirHtmlBarraVistas(null, tipoEmpty, false)}
-        <button type="button" class="btn-gal-compact" onclick="abrirImportarGaleriaCajas()">
+        <button type="button" class="btn-ui-secondary btn-gal-dock" onclick="abrirImportarGaleriaCajas()">
           🖼️ Importar de galería
         </button>
         <div class="empty-state-box">
@@ -5555,7 +5573,7 @@ function renderTarjetas() {
 
   if (btnSubir) {
     if (totalNuevasGlobal > 0) {
-      btnSubir.style.display = "block";
+      btnSubir.style.display = "flex";
       btnSubir.textContent = cards.length > 1
         ? `☁️ Subir (${plural(totalNuevasGlobal, "foto", "fotos")} · ${cards.length} cajas)`
         : `☁️ Subir (${plural(totalNuevasGlobal, "foto", "fotos")})`;
@@ -5903,7 +5921,7 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
   otras.forEach(dest => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "small-btn justify-between !py-2.5 !px-3 w-full";
+    b.className = "btn-ui-secondary btn-block justify-between";
     b.innerHTML = `<span class="font-mono font-bold ds-accent-soft">${escapeHtml(formatearTituloElemento(dest.tipo, dest.codigo))}</span><span class="ds-muted text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${escapeHtml(plural(dest.fotos.length, "foto", "fotos"))}</span>`;
     b.onclick = () => {
       moverFotoLocalATarjeta(cardId, fotoId, dest.id);
@@ -5914,7 +5932,7 @@ function abrirMenuMoverFotoLocal(cardId, fotoId) {
 
   const bNueva = document.createElement("button");
   bNueva.type = "button";
-  bNueva.className = "small-btn is-accent justify-center !py-2.5 w-full";
+  bNueva.className = "btn-ui-secondary btn-block";
   bNueva.textContent = "➕ Nueva caja";
   bNueva.onclick = () => {
     separarFotoANuevaTarjeta(cardId, fotoId);
@@ -5942,7 +5960,7 @@ function abrirSelectorUnirTarjeta(cardId) {
   otras.forEach(dest => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "small-btn justify-between !py-2.5 !px-3 w-full";
+    b.className = "btn-ui-secondary btn-block justify-between";
     b.innerHTML = `<span class="font-mono font-bold ds-accent-soft">${escapeHtml(formatearTituloElemento(dest.tipo, dest.codigo))}</span><span class="ds-muted text-[11px]">${escapeHtml(dest.pueblo || "Sin pueblo")} · ${escapeHtml(plural(dest.fotos.length, "foto", "fotos"))}</span>`;
     b.onclick = () => {
       unirTarjetasLocales(cardId, dest.id);
@@ -6239,15 +6257,15 @@ window.onPuebloSeleccionado = function (contexto, provincia, pueblo) {
 };
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.1 — APP.JS (PARTE 4 DE 4)
+// FTTH STUDIO PRO v5.6.2 — APP.JS (PARTE 4 DE 4)
 // Continuación directa de app.js (pegar inmediatamente debajo de Parte 3/4)
-// Confirmar subida, subida APK/Web (makeCopy), persistencia expandedCardIds,
-// auto-curación Drive <-> Listado/Mapa, Listado 2 líneas y gestión en Drive
+// Confirmar subida 3/3, subida APK/Web (makeCopy), persistencia expandedCardIds,
+// Listado Híbrido inteligente + schemaVersion 5.6.2 y gestión de Drive
 // ============================================================================
 
 const _expFotosRecienCache = new Map();
 
-// ==================== MODAL CONFIRMAR SUBIDA (0 ms · RESPETA DECISIONES DEL MODAL DUPLICADO) ====================
+// ==================== MODAL CONFIRMAR SUBIDA (0 ms · 3/3 EN NODOS/EMPALMES · 4 TIPOS DE BOTÓN) ====================
 function construirVistaRealFoto(card, foto) {
   return extraerVistaBaseLocal(foto?.vista || "Cerrada");
 }
@@ -6400,7 +6418,7 @@ function renderContenidoConfirmacionSubida() {
           }
 
           const verBtn = dupInfo.primero && dupInfo.primero.fileId
-            ? `<button type="button" class="btn-ver-actual" onclick="verFotoActualDuplicado('${escapeJsAttr(dupInfo.primero.fileId)}', '${escapeJsAttr(dupInfo.primero.fileName)}')">👁️ Ver actual</button>`
+            ? `<button type="button" class="btn-ui-secondary btn-ui-xs shrink-0" onclick="verFotoActualDuplicado('${escapeJsAttr(dupInfo.primero.fileId)}', '${escapeJsAttr(dupInfo.primero.fileName)}')">👁️ Ver actual</button>`
             : "";
           const sigLibre = dupInfo.count + 1;
           const txtPasar = fotosGrupo.length > 1 ? `Pasar a ${sigLibre}ª+` : `Pasar a ${sigLibre}ª`;
@@ -6412,9 +6430,9 @@ function renderContenidoConfirmacionSubida() {
                 ${verBtn}
               </div>
               <div class="grid grid-cols-3 gap-1.5">
-                <button type="button" class="choice-btn ${dec === "sustituir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'sustituir')">Sustituir</button>
-                <button type="button" class="choice-btn ${dec === "mantener" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'mantener')">${escapeHtml(txtPasar)}</button>
-                <button type="button" class="choice-btn ${dec === "omitir" ? "selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'omitir')">Omitir</button>
+                <button type="button" class="btn-ui-secondary btn-ui-xs btn-block ${dec === "sustituir" ? "is-selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'sustituir')">Sustituir</button>
+                <button type="button" class="btn-ui-secondary btn-ui-xs btn-block ${dec === "mantener" ? "is-selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'mantener')">${escapeHtml(txtPasar)}</button>
+                <button type="button" class="btn-ui-secondary btn-ui-xs btn-block ${dec === "omitir" ? "is-selected" : ""}" onclick="setModoDuplicadoSubida('${escapeJsAttr(dupKey)}', 'omitir')">Omitir</button>
               </div>
             </div>
           `);
@@ -7013,6 +7031,7 @@ function sonEstadosDriveLocalIguales(a, b) {
   if (!a || !b) return false;
   if (Boolean(a.completo) !== Boolean(b.completo)) return false;
   if (Number(a.hechas || 0) !== Number(b.hechas || 0)) return false;
+  if (Number(a.total || 0) !== Number(b.total || 0)) return false;
   if (String(a.folderId || "") !== String(b.folderId || "")) return false;
   const aa = Array.isArray(a.archivos) ? a.archivos : [];
   const bb = Array.isArray(b.archivos) ? b.archivos : [];
@@ -7027,7 +7046,9 @@ async function actualizarCacheLocalElementoDrive(pueblo, codigo, estadoElem) {
   if (!pueblo || !codigo) return false;
   if (!FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
     const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
-    FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached || { pueblo, elementos: {}, coordenadas: {} };
+    FTTH_STATE.registrosDrivePorPueblo[pueblo] = (cached && cached.schemaVersion === INDEX_SCHEMA_VERSION)
+      ? cached
+      : { pueblo, schemaVersion: INDEX_SCHEMA_VERSION, elementos: {}, coordenadas: {} };
   }
   const reg = FTTH_STATE.registrosDrivePorPueblo[pueblo];
   if (!reg.elementos) reg.elementos = {};
@@ -7236,7 +7257,7 @@ function abrirModalHistorial() {
           <div class="font-mono font-bold ds-accent-soft text-[12.5px] truncate">${escapeHtml(s.resumen || "Sin código")}</div>
           <div class="text-[11px] ds-muted">${hora} · ${escapeHtml(plural(s.totalFotos, "foto", "fotos"))}</div>
         </div>
-        <button type="button" class="btn-primary-inline !py-1.5 !px-3 !text-[11px] shrink-0" onclick="restaurarSnapshotHistorial('${s.id}')">Restaurar</button>
+        <button type="button" class="btn-ui-primary btn-ui-sm shrink-0" onclick="restaurarSnapshotHistorial('${s.id}')">Restaurar</button>
       `;
       cont.appendChild(div);
     });
@@ -7450,7 +7471,7 @@ async function cargarImagenesDriveProgresivamente(listaMeta, getImgElementFn) {
   await Promise.all([worker(), worker()]);
 }
 
-// ==================== MODAL VER FOTOS (DESDE MAPA · CON AUTO-CURACIÓN INMEDIATA) ====================
+// ==================== MODAL VER FOTOS (DESDE MAPA · 3/3 EN NODOS/EMPALMES · AUTO-CURACIÓN) ====================
 let _fotosDriveModalCtx = { pueblo: "", codigo: "", tipo: "CTO", fotos: [] };
 let _fotosListadoExpandidoCtx = { pueblo: "", codigo: "", tipo: "CTO", fotos: [] };
 
@@ -7497,19 +7518,19 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
 
   if (!est || !est.folderId || !(est.archivos && est.archivos.length)) {
     sub.textContent = "Sin fotos todavía";
-    acc.innerHTML = `<button type="button" class="small-btn is-primary" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir fotos</button>`;
+    acc.innerHTML = `<button type="button" class="btn-ui-primary btn-ui-sm" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir fotos</button>`;
     return;
   }
 
   const pintarSubtituloYBotones = (estadoObj) => {
     if (!estadoObj || !(estadoObj.archivos && estadoObj.archivos.length)) {
       sub.textContent = "Sin fotos todavía";
-      acc.innerHTML = `<button type="button" class="small-btn is-primary" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir fotos</button>`;
+      acc.innerHTML = `<button type="button" class="btn-ui-primary btn-ui-sm" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir fotos</button>`;
       return;
     }
     const prog = typeof calcularProgresoElementoMapa === "function"
       ? calcularProgresoElementoMapa({ tipo }, estadoObj)
-      : { hechas: estadoObj.hechas || 0, total: estadoObj.total || (esElementoConPotencia(tipo) ? 4 : 2), completo: Boolean(estadoObj.completo) };
+      : { hechas: estadoObj.hechas || 0, total: estadoObj.total || (esElementoConPotencia(tipo) ? 4 : 3), completo: Boolean(estadoObj.completo) };
 
     const faltanCalc = [];
     if (estadoObj.vistas) {
@@ -7520,6 +7541,7 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
         if (!estadoObj.vistas["Panorámica"]) faltanCalc.push("Panorámica");
       } else {
         if (!estadoObj.vistas.Abierta) faltanCalc.push("Abierta");
+        if (!estadoObj.vistas.Cerrada) faltanCalc.push("Cerrada");
         if (!estadoObj.vistas["Panorámica"]) faltanCalc.push("Panorámica");
       }
     }
@@ -7529,8 +7551,8 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
       : `${textoFaltanVistas(faltanCalc.length ? faltanCalc : estadoObj.faltan)} · ${pueblo}`;
 
     acc.innerHTML = `
-      ${estadoObj.folderUrl ? `<a href="${estadoObj.folderUrl}" target="_blank" class="small-btn">📂 Carpeta</a>` : ""}
-      <button type="button" class="small-btn is-primary" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir más</button>
+      ${estadoObj.folderUrl ? `<a href="${estadoObj.folderUrl}" target="_blank" class="btn-ui-secondary btn-ui-sm">📂 Carpeta</a>` : ""}
+      <button type="button" class="btn-ui-primary btn-ui-sm" onclick="cerrarModalFotosDrive(); iniciarCompletarElemento('${escapeJsAttr(pueblo)}', '${escapeJsAttr(codigo)}', '${escapeJsAttr(tipo)}', ${latArg}, ${lngArg})">📸 Añadir más</button>
     `;
   };
 
@@ -7548,7 +7570,6 @@ window.abrirModalFotosDrive = async function (pueblo, codigo, tipo) {
     const fotos = normalizarEtiquetasListaNube((meta && meta.fotos) || []);
     _fotosDriveModalCtx = { pueblo, codigo, tipo, fotos };
 
-    // Auto-curación inmediata si Drive ya no tiene esas fotos o cambió su conjunto
     if (meta && "elementoActualizado" in meta) {
       const estadoReal = meta.elementoActualizado || null;
       const cambio = await actualizarCacheLocalElementoDrive(pueblo, codigo, estadoReal);
@@ -7701,7 +7722,7 @@ window.abrirElementoDesdeNotificacion = async function (payload) {
   } catch (_) {}
 };
 
-// ==================== PESTAÑA 3: 📋 LISTADO (SINCRONIZACIÓN REAL DRIVE + AUTO-CURACIÓN) ====================
+// ==================== PESTAÑA 3: 📋 LISTADO (MODO HÍBRIDO INTELIGENTE · 3/3 · schemaVersion 5.6.2) ====================
 window.renderListadoSiCoincidePueblo = function (pueblo) {
   if (FTTH_STATE.tabActual === "listado" && APP_DATA.listado.pueblo === pueblo) {
     renderListadoExcel();
@@ -7751,20 +7772,29 @@ async function cargarRegistroDrivePueblo(forzarEscaneo = false) {
   const pueblo = APP_DATA.listado.pueblo;
   const provincia = APP_DATA.listado.provincia || obtenerProvinciaDePueblo(pueblo);
 
-  if (!forzarEscaneo && !FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
+  const regMem = FTTH_STATE.registrosDrivePorPueblo[pueblo];
+  const memActualizado = Boolean(regMem && regMem.schemaVersion === INDEX_SCHEMA_VERSION);
+
+  if (!forzarEscaneo && !memActualizado) {
     const cached = await idbGet("meta", "drive_reg_" + normTexto(pueblo));
-    if (cached && cached.elementos) {
+    if (cached && cached.elementos && cached.schemaVersion === INDEX_SCHEMA_VERSION) {
       FTTH_STATE.registrosDrivePorPueblo[pueblo] = cached;
       renderListadoExcel();
+    } else if (regMem) {
+      renderListadoExcel();
     }
-  } else if (FTTH_STATE.registrosDrivePorPueblo[pueblo]) {
+  } else if (regMem) {
     renderListadoExcel();
   }
 
   if (!FTTH_STATE.pin || !navigator.onLine) return;
 
   const lastFetch = Number((FTTH_STATE.registrosDriveFetchedAt && FTTH_STATE.registrosDriveFetchedAt[pueblo]) || 0);
-  const vigente = !forzarEscaneo && lastFetch > 0 && (Date.now() - lastFetch) < DRIVE_REG_TTL_LISTADO_MS;
+  const regAct = FTTH_STATE.registrosDrivePorPueblo[pueblo];
+  const vigente = !forzarEscaneo &&
+    Boolean(regAct && regAct.schemaVersion === INDEX_SCHEMA_VERSION) &&
+    lastFetch > 0 &&
+    (Date.now() - lastFetch) < DRIVE_REG_TTL_LISTADO_MS;
   if (vigente) return;
 
   if (forzarEscaneo) mostrarToast(`Actualizando ${pueblo}...`);
@@ -7778,9 +7808,9 @@ async function cargarRegistroDrivePueblo(forzarEscaneo = false) {
     }, 35000);
 
     if (res && res.elementos && typeof res.elementos === "object") {
-      // Sobrescritura total: borra de memoria e IDB cualquier caja/vista eliminada manualmente en Drive
       FTTH_STATE.registrosDrivePorPueblo[pueblo] = {
         pueblo: res.pueblo || pueblo,
+        schemaVersion: res.schemaVersion || INDEX_SCHEMA_VERSION,
         puebloUrl: res.puebloUrl || "",
         actualizado: res.actualizado || new Date().toISOString(),
         elementos: { ...res.elementos },
@@ -7839,15 +7869,16 @@ function construirFilasListadoPueblo(pueblo) {
       "Panorámica": Boolean(vistasRaw["Panorámica"])
     };
 
-    const total = esElementoConPotencia(tipo) ? 4 : 2;
+    const total = esElementoConPotencia(tipo) ? 4 : 3;
     const faltan = [];
     if (esElementoConPotencia(tipo)) {
-      if (!vistas.Cerrada) faltan.push("Cerrada");
       if (!vistas.Abierta) faltan.push("Abierta");
+      if (!vistas.Cerrada) faltan.push("Cerrada");
       if (!vistas.Potencia) faltan.push("Potencia");
       if (!vistas["Panorámica"]) faltan.push("Panorámica");
     } else {
       if (!vistas.Abierta) faltan.push("Abierta");
+      if (!vistas.Cerrada) faltan.push("Cerrada");
       if (!vistas["Panorámica"]) faltan.push("Panorámica");
     }
     const hechas = total - faltan.length;
@@ -7889,12 +7920,13 @@ function parsearIntencionBusqueda(queryRaw) {
 
   const intent = {
     qNorm, qSpace, tokens, exactCto: null, exactRd: null, exactRa: null,
-    exactNodo: null, strictTipo: null, nodeTarget: null, prefTarget: null, singleNum: null, singleNumStr: ""
+    exactRaNum: null, exactNodo: null, strictTipo: null, nodeTarget: null,
+    prefTarget: null, singleNum: null, singleNumStr: ""
   };
   if (!qSpace) return intent;
 
   let m;
-  m = qSpace.match(/^(?:(?:empalme|emp|e)\s*(?:ra\s*)?)?([a-z]{3,4})\s*(\d{1,2})$/);
+  m = qSpace.match(/^(?:(?:empalme|emp|e|ra)\s*(?:ra\s*|e\s*)?)?([a-z]{3,4})\s*(\d{1,2})$/);
   if (m && prefijos.includes(m[1])) {
     const n2 = Number(m[2]);
     if (n2 >= 1 && n2 <= 99) {
@@ -7914,7 +7946,18 @@ function parsearIntencionBusqueda(queryRaw) {
       return intent;
     }
   }
-  m = qSpace.match(/^(?:empalme|emp|e|rd)\s*(?:rd\s*)?(\d{1,2})\s+(\d{1,2})$/);
+  // Nomenclatura corta RA: "RA E-04", "RA 4"
+  m = qSpace.match(/^ra\s*(?:e\s*)?(\d{1,2})$/);
+  if (m) {
+    const n2 = Number(m[1]);
+    if (n2 >= 1 && n2 <= 99) {
+      intent.exactRaNum = n2;
+      intent.strictTipo = "EMPALME_RA";
+      return intent;
+    }
+  }
+  // Nomenclatura corta y larga RD: "RD E-22-12", "RD 22 12", "E 22 12"
+  m = qSpace.match(/^(?:empalme|emp|e|rd)\s*(?:rd\s*|e\s*)?(\d{1,2})\s+(\d{1,2})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
@@ -7924,7 +7967,7 @@ function parsearIntencionBusqueda(queryRaw) {
       return intent;
     }
   }
-  m = qSpace.match(/^e(\d{2})(\d{2})$/);
+  m = qSpace.match(/^(?:rd\s*)?e(\d{2})(\d{2})$/);
   if (m) {
     const n1 = Number(m[1]), n2 = Number(m[2]);
     if (n1 >= 1 && n1 <= 99 && n2 >= 1 && n2 <= 99) {
@@ -8011,6 +8054,7 @@ function puntuarBusquedaListado(fila, intent) {
   if (intent.exactCto && fila.tipo === "CTO" && codUpper === intent.exactCto) return 1120;
   if (intent.exactNodo && fila.tipo === "NODO" && codUpper === intent.exactNodo) return 1120;
   if (intent.exactRa && fila.tipo === "EMPALME_RA" && codUpper === intent.exactRa) return 1120;
+  if (intent.exactRaNum !== null && fila.tipo === "EMPALME_RA" && fila.numCaja === intent.exactRaNum) return 1120;
   if (intent.exactRd && fila.tipo === "EMPALME_RD" && codUpper === intent.exactRd) {
     return intent.strictTipo === "EMPALME_RD" ? 1120 : 1040;
   }
@@ -8018,7 +8062,7 @@ function puntuarBusquedaListado(fila, intent) {
   if (intent.exactNodo && intent.nodeTarget !== null && fila.tipo !== "EMPALME_RA" && fila.numNodo === intent.nodeTarget) {
     return fila.tipo === "CTO" ? 640 : 610;
   }
-  if (!intent.exactCto && !intent.exactRd && !intent.exactRa) {
+  if (!intent.exactCto && !intent.exactRd && !intent.exactRa && intent.exactRaNum === null) {
     if (intent.prefTarget && fila.tipo === "EMPALME_RA" && fila.prefijo) {
       if (fila.prefijo === intent.prefTarget) return 720;
       if (fila.prefijo.startsWith(intent.prefTarget)) return 660;
@@ -8030,7 +8074,7 @@ function puntuarBusquedaListado(fila, intent) {
     }
     if (intent.qNorm.includes("-") && codNorm.startsWith(intent.qNorm)) return 640;
   }
-  if (intent.exactCto || intent.exactRd || intent.exactRa) return 0;
+  if (intent.exactCto || intent.exactRd || intent.exactRa || intent.exactRaNum !== null) return 0;
 
   if (intent.singleNum !== null) {
     const cStr = String(fila.numCaja);
@@ -8114,6 +8158,9 @@ function navegarNivelListado(nivel, nodoNombre = null) {
   renderListadoExcel();
 }
 
+// Modo Híbrido inteligente:
+// - 0 % (hechas === 0) y 100 % (completo): 1 sola línea limpia
+// - Parciales (1–3/4 en CTO, 1–2/3 en Nodo/Empalme): 2ª línea en orden unificado
 function crearElementoFilaListado(f, mostrarTagNodo) {
   const wrap = document.createElement("div");
   const expandida = APP_DATA.listado.expandidoCodigo === f.codigo;
@@ -8130,18 +8177,23 @@ function crearElementoFilaListado(f, mostrarTagNodo) {
     ? `<span class="list-row-nodo-tag">${escapeHtml(f.nodo === "Empalmes RA" ? "R.A." : `N-${String(f.numNodo).padStart(2, "0")}`)}</span>`
     : "";
 
-  const pastillasHtml = esElementoConPotencia(f.tipo)
-    ? `
-      <span class="view-pill ${f.vistas.Cerrada ? "is-done" : "is-miss"}">Cerrada</span>
-      <span class="view-pill ${f.vistas.Abierta ? "is-done" : "is-miss"}">Abierta</span>
-      <span class="view-pill ${f.vistas.Potencia ? "is-done" : "is-miss"}">Potencia</span>
-      <span class="view-pill ${f.vistas["Panorámica"] ? "is-done" : "is-miss"}">Panorámica</span>
-    `
-    : `
-      <span class="view-pill ${f.vistas.Abierta ? "is-done" : "is-miss"}">Abierta</span>
-      <span class="view-pill ${f.vistas["Panorámica"] ? "is-done" : "is-miss"}">Panorámica</span>
-      ${f.vistas.Cerrada ? `<span class="view-pill is-opt">Cerrada</span>` : ""}
-    `;
+  const esParcial = f.hechas > 0 && !f.completo;
+  let linea2Html = "";
+  if (esParcial) {
+    const pastillasHtml = esElementoConPotencia(f.tipo)
+      ? `
+        <span class="view-pill ${f.vistas.Abierta ? "is-done" : "is-miss"}">Abierta</span>
+        <span class="view-pill ${f.vistas.Cerrada ? "is-done" : "is-miss"}">Cerrada</span>
+        <span class="view-pill ${f.vistas.Potencia ? "is-done" : "is-miss"}">Potencia</span>
+        <span class="view-pill ${f.vistas["Panorámica"] ? "is-done" : "is-miss"}">Panorámica</span>
+      `
+      : `
+        <span class="view-pill ${f.vistas.Abierta ? "is-done" : "is-miss"}">Abierta</span>
+        <span class="view-pill ${f.vistas.Cerrada ? "is-done" : "is-miss"}">Cerrada</span>
+        <span class="view-pill ${f.vistas["Panorámica"] ? "is-done" : "is-miss"}">Panorámica</span>
+      `;
+    linea2Html = `<div class="list-row-l2">${pastillasHtml}</div>`;
+  }
 
   wrap.innerHTML = `
     <div class="list-row-2l" onclick="toggleFilaListado('${escapeJsAttr(f.codigo)}')">
@@ -8151,7 +8203,7 @@ function crearElementoFilaListado(f, mostrarTagNodo) {
         ${tagNodoHtml}
         <span class="list-row-chev">▾</span>
       </div>
-      <div class="list-row-l2">${pastillasHtml}</div>
+      ${linea2Html}
     </div>
   `;
 
@@ -8164,12 +8216,12 @@ function crearElementoFilaListado(f, mostrarTagNodo) {
     const txtBtnFoto = f.numArchivos > 0 ? "📸 Añadir más" : "📸 Añadir fotos";
 
     const mapsBtn = tieneCoords
-      ? `<a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}" target="_blank" class="list-exp-btn">🗺️ Google Maps</a>`
-      : `<span class="list-exp-btn is-disabled">🗺️ Google Maps</span>`;
+      ? `<a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lng}" target="_blank" class="btn-ui-secondary list-exp-btn">🗺️ Google Maps</a>`
+      : `<span class="btn-ui-secondary list-exp-btn is-disabled">🗺️ Google Maps</span>`;
 
-    const verMapaBtn = `<button type="button" class="list-exp-btn${tieneCoords ? "" : " is-disabled"}" onclick="event.stopPropagation(); saltarDesdeListadoAMapa('${escapeJsAttr(f.pueblo)}', '${escapeJsAttr(f.codigo)}', '${escapeJsAttr(f.tipo)}', ${latArg}, ${lngArg})">📍 Ver en Mapa</button>`;
+    const verMapaBtn = `<button type="button" class="btn-ui-secondary list-exp-btn${tieneCoords ? "" : " is-disabled"}" onclick="event.stopPropagation(); saltarDesdeListadoAMapa('${escapeJsAttr(f.pueblo)}', '${escapeJsAttr(f.codigo)}', '${escapeJsAttr(f.tipo)}', ${latArg}, ${lngArg})">📍 Ver en Mapa</button>`;
 
-    const addBtn = `<button type="button" class="list-exp-btn" onclick="event.stopPropagation(); iniciarCompletarElemento('${escapeJsAttr(f.pueblo)}', '${escapeJsAttr(f.codigo)}', '${escapeJsAttr(f.tipo)}', ${latArg}, ${lngArg})">${txtBtnFoto}</button>`;
+    const addBtn = `<button type="button" class="btn-ui-primary list-exp-btn" onclick="event.stopPropagation(); iniciarCompletarElemento('${escapeJsAttr(f.pueblo)}', '${escapeJsAttr(f.codigo)}', '${escapeJsAttr(f.tipo)}', ${latArg}, ${lngArg})">${txtBtnFoto}</button>`;
 
     exp.innerHTML = `
       <div id="expFotos_${escapeHtml(f.codigo)}" class="thumbs mb-2.5"></div>
@@ -8255,7 +8307,7 @@ function renderListadoExcel() {
     if (puntuadas.length > vis.length) {
       const btnMas = document.createElement("button");
       btnMas.type = "button";
-      btnMas.className = "small-btn w-full !rounded-none !border-0 !border-t !border-[var(--border)] !py-2.5 ds-accent-soft";
+      btnMas.className = "btn-ui-secondary btn-block !rounded-none !border-0 !border-t !border-[var(--border)]";
       btnMas.textContent = `Ver más (${vis.length}/${puntuadas.length})`;
       btnMas.onclick = verMasEnListado;
       cont.appendChild(btnMas);
@@ -8288,7 +8340,7 @@ function renderListadoExcel() {
       <div class="elem-cat-left">
         ${construirIconoDiseno3Html("EMPALME_RA", { hechas: vRA, total: Math.max(1, empalmesRA.length), completo: empalmesRA.length > 0 && pRA === 0 })}
         <div class="min-w-0">
-          <div class="elem-cat-title">Empalmes R.A.</div>
+          <div class="elem-cat-title">Red Alimentación (R.A.)</div>
           <div class="elem-cat-meta">${empalmesRA.length} total · <span class="ds-green">${vRA} completas</span> · ${pRA} pend.</div>
         </div>
       </div>
@@ -8325,8 +8377,8 @@ function renderListadoExcel() {
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="retrocederNivelListado()">‹ Atrás</button>
-      <span class="text-[12.5px] font-extrabold ds-accent-soft">Empalmes R.A. (${filas.length})</span>
+      <button type="button" class="btn-ui-secondary btn-ui-sm" onclick="retrocederNivelListado()">‹ Atrás</button>
+      <span class="text-[12.5px] font-extrabold ds-accent-soft">R.A. (${filas.length})</span>
       <span></span>
     `;
     cont.appendChild(bar);
@@ -8334,7 +8386,7 @@ function renderListadoExcel() {
     if (!filas.length) {
       const empty = document.createElement("div");
       empty.className = "text-center ds-muted text-[12px] py-8";
-      empty.textContent = "Sin empalmes R.A.";
+      empty.textContent = "Sin elementos R.A.";
       cont.appendChild(empty);
       aplicarAnimacionListado(cont);
       return;
@@ -8350,7 +8402,7 @@ function renderListadoExcel() {
     const bar = document.createElement("div");
     bar.className = "list-subbar";
     bar.innerHTML = `
-      <button type="button" class="small-btn !py-1 !px-2.5" onclick="retrocederNivelListado()">‹ Atrás</button>
+      <button type="button" class="btn-ui-secondary btn-ui-sm" onclick="retrocederNivelListado()">‹ Atrás</button>
       <span class="text-[12.5px] font-extrabold ds-accent-soft">Nodos (${listaNodos.length})</span>
       <span></span>
     `;
@@ -8420,7 +8472,7 @@ function renderListadoExcel() {
   const bar = document.createElement("div");
   bar.className = "list-subbar-standalone";
   bar.innerHTML = `
-    <button type="button" class="small-btn !py-1 !px-2.5" onclick="retrocederNivelListado()">${txtBack}</button>
+    <button type="button" class="btn-ui-secondary btn-ui-sm" onclick="retrocederNivelListado()">${txtBack}</button>
     <span class="text-[13px] font-extrabold ds-accent-soft">${escapeHtml(nodoObj.nombre)}</span>
     <span class="text-[11px] font-mono"><span class="ds-green font-bold">${okNodoTotal} OK</span> · <span class="ds-muted font-bold">${pendNodoTotal} pend.</span></span>
   `;
@@ -8436,7 +8488,7 @@ function renderListadoExcel() {
   }
 
   if (mostrarNodo) cont.appendChild(crearTarjetaGrupoListado("group-nodo", "🏢", "Nodo", [filaPropioNodo], true));
-  if (empNodo.length > 0) cont.appendChild(crearTarjetaGrupoListado("group-emp", "🔀", "Empalmes R.D.", empNodo, false));
+  if (empNodo.length > 0) cont.appendChild(crearTarjetaGrupoListado("group-emp", "🔀", "Red Distribución (R.D.)", empNodo, false));
   if (ctoNodo.length > 0) cont.appendChild(crearTarjetaGrupoListado("group-cto", "📦", "CTOs", ctoNodo, false));
   aplicarAnimacionListado(cont);
 }
@@ -8499,7 +8551,6 @@ async function cargarFotosFilaExpandida(fila) {
     }, 18000);
     const fotos = normalizarEtiquetasListaNube((meta && meta.fotos) || []);
 
-    // Auto-curación instantánea si Drive tiene 0 fotos o un conjunto distinto al que marcaba el verde
     if (meta && "elementoActualizado" in meta) {
       const estadoReal = meta.elementoActualizado || null;
       const cambio = await actualizarCacheLocalElementoDrive(fila.pueblo, fila.codigo, estadoReal);
@@ -8520,7 +8571,7 @@ async function cargarFotosFilaExpandida(fila) {
   }
 }
 
-// ==================== MOVER / RENOMBRAR / BORRAR EN DRIVE (CERO POTENCIA EN NODO/EMPALME) ====================
+// ==================== MOVER / RENOMBRAR / BORRAR EN DRIVE (ORDEN UNIFICADO · 4 TIPOS DE BOTÓN) ====================
 function abrirModalMoverFotoDrive(fileId, vistaActual, puebloOrigen, codigoOrigen) {
   cerrarFlotantes();
   const info = normalizarCodigoStrict(codigoOrigen) || { tipo: "CTO", numNodo: 1, numCaja: 1, prefijo: "" };
@@ -8578,7 +8629,7 @@ function renderizarControlesModalMover() {
         ctx.numCaja = nextState.numCaja;
         ctx.prefijoRA = nextState.prefijoRA;
         if (changedCol === "tipo") {
-          if (!esElementoConPotencia(ctx.tipo) && ctx.vista === "Potencia") ctx.vista = "Panorámica";
+          if (!esElementoConPotencia(ctx.tipo) && ctx.vista === "Potencia") ctx.vista = "Abierta";
           renderizarChipsVistaModalMover();
         }
         actualizarPreviewModalMover();
@@ -8608,9 +8659,8 @@ function renderizarChipsVistaModalMover() {
   const cls = esCto ? "view-chips-4" : "view-chips-3";
 
   const chips = vistasDisp.map(v => {
-    const act = ctx.vista === v.val ? "active" : "";
-    const txt = v.opcional ? `${v.val} (opc.)` : v.val;
-    return `<div class="v-chip !py-2 !text-[10.5px] ${act}" onclick="elegirVistaModalMover('${v.val}')">${escapeHtml(txt)}</div>`;
+    const act = ctx.vista === v.val ? " active" : "";
+    return `<button type="button" class="btn-ui-secondary v-chip${act}" onclick="elegirVistaModalMover('${v.val}')">${escapeHtml(v.val)}</button>`;
   }).join("");
 
   cCont.innerHTML = `<div class="${cls} !mt-0">${chips}</div>`;
