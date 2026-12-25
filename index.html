@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.6.2" />
+  <link rel="stylesheet" href="./styles.css?v=5.6.3" />
 </head>
 <body>
 
@@ -103,7 +103,7 @@
       <div class="settings-group">
         <div class="settings-group-title">Aplicación y sesión</div>
         <div class="settings-group-card">
-          <button type="button" class="settings-row-btn" onclick="forzarRecargaPWA()">
+          <button type="button" id="btnActualizarAppAjustes" class="settings-row-btn" onclick="forzarRecargaPWA(this)">
             <span class="settings-row-ico">🔄</span>
             <span class="settings-row-text">
               <span class="settings-row-title">Actualizar app</span>
@@ -121,6 +121,8 @@
           </button>
         </div>
       </div>
+
+      <div id="ajustesAppVersion" class="settings-version-foot">FTTH Studio v5.6.3</div>
     </div>
   </div>
 
@@ -136,8 +138,8 @@
         <div class="text-[12px] font-bold ds-accent mb-1">📐 Planos .DXF</div>
         <div id="resumenDicGpsConfig" class="text-[11px] ds-muted mb-2">Cargando...</div>
         <input type="file" id="dxfFilesInput" accept=".dxf,.DXF" multiple style="display:none" onchange="compilarArchivosDxfSeleccionados(event)" />
-        <button type="button" class="btn-ui-primary btn-block" onclick="document.getElementById('dxfFilesInput').click()">
-          📂 Cargar archivos .DXF
+        <button type="button" id="btnCargarDxf" class="btn-ui-primary btn-block" onclick="document.getElementById('dxfFilesInput').click()">
+          📂 Cargar .DXF
         </button>
         <div id="estadoCompiladorDxf" class="text-[11.5px] mt-2 font-semibold ds-green"></div>
         <div id="descartadosDxfBox" class="dev-descartados-box"></div>
@@ -147,18 +149,13 @@
         <div class="text-[12px] font-bold ds-red-soft mb-2">🗑️ Limpiar coordenadas .DXF</div>
         <div class="flex gap-2">
           <select id="selPuebloLimpiarDxf" class="flex-1"></select>
-          <button type="button" class="btn-ui-danger btn-ui-sm shrink-0" onclick="limpiarPuebloDxfSeleccionado()">Limpiar</button>
+          <button type="button" id="btnLimpiarPuebloDxf" class="btn-ui-danger btn-ui-sm shrink-0" onclick="limpiarPuebloDxfSeleccionado()">Limpiar</button>
         </div>
       </div>
 
-      <div class="mb-3">
+      <div>
         <label class="text-[11px] ds-muted font-medium">URL servidor (/exec):</label>
         <input type="text" id="scriptUrlInput" placeholder="https://script.google.com/macros/s/.../exec" onchange="guardarEndpointPersonalizado()" class="mt-1 font-mono !text-[11px]" />
-      </div>
-
-      <div class="grid grid-cols-2 gap-2">
-        <button type="button" class="btn-ui-secondary btn-ui-sm btn-block" onclick="forzarRecargaPWA()">🔄 Actualizar app</button>
-        <button type="button" class="btn-ui-danger btn-ui-sm btn-block" onclick="cerrarSesionPin()">🔒 Cerrar sesión</button>
       </div>
     </div>
   </div>
@@ -176,6 +173,49 @@
     </div>
   </div>
 
+  <!-- 3B. COMPARADOR LADO A LADO DESDE CONFIRMAR SUBIDA -->
+  <div id="compararSubidaModal" class="modal-overlay is-compare-top" onclick="cerrarModalFondoSeguro(event, 'compararSubidaModal')">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-start gap-2 mb-1">
+        <span id="cmpSubidaTitle" class="text-[15px] font-extrabold ds-pure">👁️ Comparar fotos</span>
+        <button type="button" class="btn-ui-secondary btn-ui-icon mp-close-btn" onclick="cerrarComparadorSubida()" title="Cerrar">✕</button>
+      </div>
+      <div id="cmpSubidaSub" class="text-[12px] ds-muted mb-1"></div>
+      <div id="cmpSubidaDriveName" class="text-[11px] font-mono ds-muted mb-1.5"></div>
+      <div id="cmpSubidaVerdict" class="info-plain-text mb-2.5"></div>
+
+      <div id="cmpSubidaSwitcher" class="cmp-switcher" style="display:none;">
+        <button type="button" id="cmpSubidaPrevNew" class="btn-ui-secondary btn-ui-xs" onclick="cambiarIndiceFotoNuevaComparador(-1)">‹ Anterior</button>
+        <span id="cmpSubidaCounter" class="text-[11.5px] font-mono ds-soft font-bold">Foto 1/2</span>
+        <button type="button" id="cmpSubidaNextNew" class="btn-ui-secondary btn-ui-xs" onclick="cambiarIndiceFotoNuevaComparador(1)">Siguiente ›</button>
+      </div>
+
+      <div class="dup-compare-grid">
+        <div class="dup-compare-col">
+          <div id="cmpSubidaLblNueva" class="dup-compare-lbl">Nueva para subir</div>
+          <button type="button" id="cmpSubidaBoxNueva" class="dup-compare-box is-clickable" title="Ampliar foto nueva">
+            <img id="cmpSubidaImgNueva" src="" alt="Foto nueva" />
+            <span id="cmpSubidaZoomHintNueva" class="dup-zoom-hint" aria-hidden="true">🔍</span>
+          </button>
+        </div>
+        <div class="dup-compare-col">
+          <div class="dup-compare-lbl">Actual en Drive</div>
+          <button type="button" id="cmpSubidaBoxActual" class="dup-compare-box is-clickable" title="Ampliar foto actual en Drive" disabled>
+            <img id="cmpSubidaImgActual" src="" alt="Foto en Drive" style="display:none;" />
+            <div id="cmpSubidaActualLoading" class="dup-compare-loading" style="display:none;">
+              <span class="ftth-spinner"></span>
+              <span>Cargando...</span>
+            </div>
+            <div id="cmpSubidaActualPlaceholder" class="dup-compare-placeholder" style="display:none;">Sin vista previa</div>
+            <span id="cmpSubidaZoomHintActual" class="dup-zoom-hint" style="display:none;" aria-hidden="true">🔍</span>
+          </button>
+        </div>
+      </div>
+
+      <button type="button" class="btn-ui-secondary btn-block" onclick="cerrarComparadorSubida()">Volver a Confirmar subida</button>
+    </div>
+  </div>
+
   <!-- 4. VISOR ZOOM CARRUSEL PEGADO AL DEDO + ZOOM FOCAL -->
   <div id="zoomModal" class="modal-overlay zoom-modal-top">
     <div id="zoomViewport" class="zoom-viewport">
@@ -184,6 +224,10 @@
         <div id="zoomSlideCurr" class="zoom-slide curr"><img id="zoomImg" class="zoom-img" src="" alt="" /></div>
         <div id="zoomSlideNext" class="zoom-slide next"><img id="zoomImgNext" class="zoom-img" src="" alt="" /></div>
       </div>
+    </div>
+    <div id="zoomLoadingOverlay" class="zoom-loading-overlay" style="display:none;">
+      <span class="ftth-spinner ftth-spinner-lg"></span>
+      <span id="zoomLoadingText" class="text-[12.5px] font-semibold ds-soft">Cargando imagen...</span>
     </div>
     <button id="zoomScalePill" type="button" class="btn-ui-secondary zoom-scale-pill" style="display:none;" onclick="event.stopPropagation(); resetZoomView(true)">1.0x ↺</button>
     <div class="zoom-top-right">
@@ -202,7 +246,10 @@
       <div class="modal-icon-badge is-danger">↺</div>
       <div id="tituloVaciarModal" class="text-[14.5px] font-bold ds-pure mb-1 leading-snug">¿Vaciar cajas abiertas?</div>
       <div class="text-[11.5px] ds-muted mb-3.5">Se guarda copia en Copias antes de vaciar.</div>
-      <button type="button" class="btn-ui-danger btn-block btn-lg" onclick="ejecutarRestauracionPaginaConfirmada()">Vaciar</button>
+      <div class="confirm-modal-grid-2">
+        <button type="button" class="btn-ui-secondary btn-block btn-lg" onclick="document.getElementById('confirmarRestaurarModal').style.display='none'">Cancelar</button>
+        <button type="button" class="btn-ui-danger btn-block btn-lg" onclick="ejecutarRestauracionPaginaConfirmada()">Vaciar</button>
+      </div>
     </div>
   </div>
 
@@ -212,7 +259,10 @@
       <div class="modal-icon-badge is-danger">✕</div>
       <div id="tituloConfirmarCerrarCaja" class="text-[14.5px] font-bold ds-pure mb-1 leading-snug">¿Cerrar esta caja?</div>
       <div id="textoConfirmarCerrarCaja" class="text-[11.5px] ds-muted mb-3.5"></div>
-      <button type="button" class="btn-ui-danger btn-block btn-lg" onclick="ejecutarCerrarCajaConfirmada()">Cerrar caja</button>
+      <div class="confirm-modal-grid-2">
+        <button type="button" class="btn-ui-secondary btn-block btn-lg" onclick="document.getElementById('confirmarCerrarCajaModal').style.display='none'">Cancelar</button>
+        <button type="button" class="btn-ui-danger btn-block btn-lg" onclick="ejecutarCerrarCajaConfirmada()">Cerrar caja</button>
+      </div>
     </div>
   </div>
 
@@ -222,7 +272,10 @@
       <div class="modal-icon-badge is-amber">⚠️</div>
       <div class="text-[14.5px] font-extrabold ds-amber-soft mb-1.5">¿Cambiar código?</div>
       <div id="textoAvisoCambioCompletar" class="text-[12px] ds-soft mb-3.5 leading-relaxed"></div>
-      <button type="button" class="btn-ui-primary btn-block" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
+      <div class="confirm-modal-grid-2">
+        <button type="button" class="btn-ui-secondary btn-block" onclick="document.getElementById('avisoCambioCompletarModal').style.display='none'">Cancelar</button>
+        <button type="button" class="btn-ui-primary btn-block" onclick="confirmarDesbloqueoCompletar()">Cambiar igualmente</button>
+      </div>
     </div>
   </div>
 
@@ -285,9 +338,12 @@
   <!-- 11. MODAL RENOMBRAR / MOVER EN DRIVE -->
   <div id="moverFotoModal" class="modal-overlay" onclick="if(!window.__ftthWheelJustInteracted) cerrarModalMover()">
     <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="flex justify-between items-center mb-2.5">
+      <div class="flex justify-between items-center gap-2 mb-2.5">
         <span class="text-[14.5px] font-extrabold ds-accent">✏️ Renombrar / Mover</span>
-        <span id="moverPreviewCodigo" class="ds-pill-code"></span>
+        <div class="flex items-center gap-2">
+          <span id="moverPreviewCodigo" class="ds-pill-code"></span>
+          <button type="button" class="btn-ui-secondary btn-ui-icon mp-close-btn" onclick="cerrarModalMover()" title="Cerrar">✕</button>
+        </div>
       </div>
 
       <div class="mb-2.5 relative">
@@ -327,11 +383,11 @@
     </div>
   </div>
 
-  <!-- 12. MODAL DEDICADO DUPLICADO EN DRIVE (MINIATURAS CLICABLES DIRECTAMENTE + 3 ACCIONES) -->
+  <!-- 12. MODAL DEDICADO DUPLICADO EN DRIVE (dHash 64-BIT + REASIGNACIÓN 1 TOQUE) -->
   <div id="dupDriveFotoModal" class="modal-overlay" onclick="cerrarModalFondoSeguro(event, 'dupDriveFotoModal')">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-start gap-2 mb-1">
-        <span id="dupModalTitle" class="text-[15px] font-extrabold ds-amber-soft">☁️ Ya existe en Drive</span>
+        <span id="dupModalTitle" class="text-[14.5px] font-extrabold ds-amber-soft leading-snug">☁️ Ya existe en Drive</span>
         <button type="button" class="btn-ui-secondary btn-ui-icon mp-close-btn" onclick="cerrarModalDupDriveFoto()" title="Cerrar">✕</button>
       </div>
       <div id="dupModalSub" class="text-[12px] ds-muted mb-3"></div>
@@ -348,22 +404,30 @@
           <div class="dup-compare-lbl">Actual en Drive</div>
           <button type="button" id="dupModalBoxActual" class="dup-compare-box is-clickable" title="Ampliar foto actual en Drive" disabled>
             <img id="dupModalImgActual" src="" alt="Foto en Drive" style="display:none;" />
-            <div id="dupModalImgActualPlaceholder" class="dup-compare-placeholder">Cargando...</div>
+            <div id="dupModalActualSpinner" class="dup-compare-loading" style="display:none;">
+              <span class="ftth-spinner"></span>
+              <span>Cargando...</span>
+            </div>
+            <div id="dupModalImgActualPlaceholder" class="dup-compare-placeholder" style="display:none;">Sin vista previa</div>
             <span id="dupModalZoomHintActual" class="dup-zoom-hint" style="display:none;" aria-hidden="true">🔍</span>
           </button>
         </div>
       </div>
 
-      <div class="dup-modal-actions">
-        <button type="button" id="dupModalBtnSustituir" class="btn-ui-secondary dup-action-btn" onclick="resolverModalDupDriveFoto('sustituir')">
-          🔄 Sustituir la de Drive
-        </button>
-        <button type="button" id="dupModalBtnMantener" class="btn-ui-secondary dup-action-btn" onclick="resolverModalDupDriveFoto('mantener')">
-          ➕ Guardar como 2ª (siguiente libre)
-        </button>
-        <button type="button" id="dupModalBtnDescartar" class="btn-ui-danger dup-action-btn" onclick="resolverModalDupDriveFoto('descartar')">
-          🗑️ Descartar esta foto
-        </button>
+      <div id="dupModalQuickViews" class="dup-quick-views" style="display:none;"></div>
+      <div id="dupModalActions" class="dup-modal-actions"></div>
+    </div>
+  </div>
+
+  <!-- 13. MODAL CONFIRMACIÓN GENÉRICO REUTILIZABLE (ADIÓS confirm() NATIVOS) -->
+  <div id="confirmDialogModal" class="modal-overlay is-confirm-top" onclick="if(event.target===event.currentTarget) cerrarConfirmDialog(false)">
+    <div class="modal-box text-center" onclick="event.stopPropagation()">
+      <div id="confirmDialogIcon" class="modal-icon-badge is-danger">⚠️</div>
+      <div id="confirmDialogTitle" class="text-[14.5px] font-bold ds-pure mb-1 leading-snug">¿Confirmar acción?</div>
+      <div id="confirmDialogMsg" class="text-[12px] ds-muted mb-3.5 leading-relaxed"></div>
+      <div class="confirm-modal-grid-2">
+        <button type="button" id="confirmDialogBtnCancel" class="btn-ui-secondary btn-block" onclick="cerrarConfirmDialog(false)">Cancelar</button>
+        <button type="button" id="confirmDialogBtnOk" class="btn-ui-danger btn-block" onclick="cerrarConfirmDialog(true)">Confirmar</button>
       </div>
     </div>
   </div>
@@ -384,7 +448,7 @@
     <!-- BARRA SUPERIOR -->
     <header class="app-header">
       <div class="top-utility-bar">
-        <button type="button" class="btn-ui-secondary util-pill" onclick="event.stopPropagation(); abrirModalHistorial()">
+        <button type="button" id="btnAbrirHistorial" class="btn-ui-secondary util-pill" aria-disabled="true" onclick="event.stopPropagation(); abrirModalHistorial()">
           <span class="ds-accent">🕒</span>
           <span>Copias (<span id="contadorHistorial" class="font-mono">0</span>)</span>
         </button>
@@ -426,11 +490,17 @@
     <!-- ESCENARIO DE VISTAS (3 PESTAÑAS FIJAS: CAJAS · MAPA · LISTADO) -->
     <main id="tabStage" class="tab-stage">
 
-      <!-- PESTAÑA 1: 📸 CAJAS (SCROLL PROPIO + DOCK CONTEXTUAL FIJO) -->
+      <!-- PESTAÑA 1: 📸 CAJAS — ESTRUCTURA FIJA EN 3 ZONAS -->
       <section id="vistaCajas" class="tab-pane pane-cajas is-active">
+        <!-- ZONA 1 SUPERIOR FIJA: CAPTURA SIEMPRE ARRIBA DEL TODO -->
+        <div id="cajasCaptureDock" class="cajas-capture-dock"></div>
+
+        <!-- ZONA 2 CENTRAL CON SCROLL: BANNER GPS, TARJETAS, HUÉRFANAS Y AYUDA PLANA -->
         <div id="cajasScrollArea" class="cajas-scroll-area">
           <div class="tab-pane-inner">
             <div class="box">
+              <div id="cajasGpsBannerSlot"></div>
+
               <div id="cajasTopActions" class="cajas-top-bar" style="display:none;">
                 <span id="cajasTopSummary" class="cajas-top-title"></span>
                 <button type="button" class="btn-ui-secondary btn-ui-sm btn-pill" onclick="abrirMenuNuevaCajaOImportar(event)">
@@ -439,10 +509,10 @@
               </div>
 
               <div id="bannerPuebloEnBloque" style="display:none;" class="banner-sin-gps">
-                <span class="text-[11.5px] font-semibold ds-amber-soft">⚠️ Varias cajas sin GPS</span>
+                <span id="textoBannerPuebloBloque" class="text-[11.5px] font-semibold ds-amber-soft">⚠️ Varias cajas sin pueblo</span>
                 <div class="relative">
                   <button type="button" class="btn-ui-secondary btn-ui-xs" onclick="abrirMenuPueblo(event, 'menuPuebloMasivo', 'MASIVO_SIN_GPS')">
-                    Elegir pueblo ▾
+                    Asignar a todas ▾
                   </button>
                   <div id="menuPuebloMasivo" class="custom-dd-menu" onclick="event.stopPropagation()"></div>
                 </div>
@@ -451,16 +521,18 @@
               <div id="cajasEmptyState"></div>
               <div id="contenedorCajas"></div>
               <div id="contenedorHuerfanas"></div>
-
-              <button type="button" id="btnSubirGlobal" class="btn-ui-primary btn-block btn-lg mt-3" style="display:none;" onclick="abrirConfirmacionSubida(null)">
-                ☁️ Subir fotos
-              </button>
             </div>
           </div>
         </div>
 
-        <!-- DOCK CONTEXTUAL DE CAPTURA (SOLO VISIBLE CON >=1 CAJA DESPLEGADA) -->
-        <div id="cajasContextualDock" class="cajas-dock" style="display:none;"></div>
+        <!-- ZONA 3 INFERIOR FIJA: SUBIR SIEMPRE AL ALCANCE DEL PULGAR -->
+        <div id="cajasUploadBar" class="cajas-upload-bar" style="display:none;">
+          <div class="cajas-upload-inner">
+            <button type="button" id="btnSubirGlobal" class="btn-ui-primary btn-block btn-lg" onclick="abrirConfirmacionSubida(null)">
+              ☁️ Subir fotos
+            </button>
+          </div>
+        </div>
       </section>
 
       <!-- PESTAÑA 2: 📍 MAPA -->
@@ -470,10 +542,10 @@
 
           <div class="map-top-search">
             <div class="map-search-field">
-              <input type="text" id="mapaBuscarInput" placeholder="🔍 Ej. Nodo 29 Águilas, RA E-04 Vera Playa..." oninput="actualizarBotonLimpiarMapa()" onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
+              <input type="text" id="mapaBuscarInput" placeholder="🔍 Código, nodo o calle..." oninput="actualizarBotonLimpiarMapa()" onkeydown="if(event.key==='Enter') buscarDireccionEnMapa()" />
               <button type="button" id="btnLimpiarBuscarMapa" class="btn-ui-secondary map-search-clear" onclick="limpiarBusquedaMapa()" title="Limpiar búsqueda">✕</button>
             </div>
-            <button type="button" class="btn-ui-secondary btn-ui-sm shrink-0" onclick="buscarDireccionEnMapa()">Ir</button>
+            <button type="button" class="btn-ui-secondary btn-ui-sm shrink-0 map-search-btn" onclick="buscarDireccionEnMapa()">Buscar</button>
           </div>
 
           <div id="mapaFiltroEstadoWrap" class="map-filter-wrap" role="group" aria-label="Filtro de estado">
@@ -481,20 +553,25 @@
             <button type="button" id="btnMapaFiltroPendientes" class="btn-ui-secondary map-filter-btn" onclick="cambiarFiltroEstadoMapa('PENDIENTES')">Pendientes</button>
           </div>
 
+          <div id="mapaSyncBadge" class="sync-pill-badge map-sync-badge" style="display:none;">
+            <span class="ftth-spinner ftth-spinner-xs"></span>
+            <span>Sincronizando Drive...</span>
+          </div>
+
           <div id="mapaAisladoPill" class="map-isolated-pill">
             <span id="mapaAisladoTxt" class="map-isolated-txt"></span>
             <button type="button" class="btn-ui-secondary map-isolated-exit" onclick="salirAislamientoNodo()">✕ Salir</button>
           </div>
 
-          <button type="button" id="btnCapaMapa" class="btn-ui-secondary map-layer-btn" onclick="alternarCapaMapa()">🛰️ Satélite</button>
+          <button type="button" id="btnCapaMapa" class="btn-ui-secondary map-layer-btn" onclick="alternarCapaMapa()">🗺️ Callejero</button>
           <button type="button" id="btnCentrarMapaGps" class="btn-ui-secondary btn-ui-icon map-locate-btn" onclick="centrarMapaEnMiUbicacion()" title="Mi ubicación">🎯</button>
 
           <div id="mapaZoomHint" class="map-zoom-hint">Acerca el mapa para ver CTOs</div>
 
           <div id="mapaPopupElemento" class="map-popup-sheet" onclick="event.stopPropagation()">
             <div id="mpHeaderLine" class="mp-head-clean"></div>
-            <div class="mp-actions-row">
-              <a id="mpBtnMaps" href="#" target="_blank" class="btn-ui-secondary mp-act-btn">📍 Ubicación</a>
+            <div id="mpActionsRow" class="mp-actions-row">
+              <a id="mpBtnMaps" href="#" target="_blank" class="btn-ui-secondary mp-act-btn">🗺️ Google Maps</a>
               <button type="button" id="mpBtnFotos" class="btn-ui-secondary mp-act-btn">🖼️ Ver fotos</button>
               <button type="button" id="mpBtnUsar" class="btn-ui-primary mp-act-btn">📸 Añadir</button>
             </div>
@@ -515,10 +592,10 @@
                 <div id="menuEstadoPueblo" class="custom-dd-menu left-0 w-full" onclick="event.stopPropagation()"></div>
               </div>
               <input type="search" id="inputBuscarListado" placeholder="🔍 Buscar..." class="!w-[126px] !py-2 !text-[12px] shrink-0" oninput="cambiarBusquedaListado(this.value)" />
-              <button type="button" class="btn-ui-secondary btn-ui-icon shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar">🔄</button>
+              <button type="button" id="btnRefrescarListado" class="btn-ui-secondary btn-ui-icon shrink-0" onclick="cargarRegistroDrivePueblo(true)" title="Actualizar">🔄</button>
             </div>
 
-            <div class="estado-filter-3">
+            <div id="listadoFiltroEstadoBar" class="estado-filter-3">
               <button type="button" id="btnEstadoTodas" class="btn-ui-secondary estado-filter-btn active" onclick="cambiarFiltroEstadoListado('TODAS')">Todas</button>
               <button type="button" id="btnEstadoPendientes" class="btn-ui-secondary estado-filter-btn" onclick="cambiarFiltroEstadoListado('PENDIENTES')">
                 <span class="d3-icon size-sm shape-circle prog-zero"><span class="d3-icon-core"></span></span>
@@ -528,6 +605,11 @@
                 <span class="d3-icon size-sm shape-circle prog-full"><span class="d3-icon-core"></span></span>
                 <span>Completas</span>
               </button>
+            </div>
+
+            <div id="listadoSyncBadge" class="listado-sync-line" style="display:none;">
+              <span class="ftth-spinner ftth-spinner-xs"></span>
+              <span>Sincronizando Drive...</span>
             </div>
           </div>
 
@@ -560,9 +642,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.6.2"></script>
-  <script src="./ruleta.js?v=5.6.2"></script>
-  <script src="./mapa-dxf.js?v=5.6.2"></script>
-  <script src="./app.js?v=5.6.2"></script>
+  <script src="./core.js?v=5.6.3"></script>
+  <script src="./ruleta.js?v=5.6.3"></script>
+  <script src="./mapa-dxf.js?v=5.6.3"></script>
+  <script src="./app.js?v=5.6.3"></script>
 </body>
 </html>
