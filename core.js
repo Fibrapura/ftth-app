@@ -1,11 +1,12 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6.2 — CORE.JS (PARTE 1 DE 2)
-// Estado global, Modo Ligero, Diseño 3 (3/3), parser estricto, nomenclatura
-// corta segura (RD / RA / Nodo / CTO), IndexedDB LRU 300, API y PIN
+// FTTH STUDIO PRO v5.6.3 — CORE.JS (PARTE 1 DE 2)
+// Estado global, APP_VERSION, Modo Ligero, Diseño 3 (3/3), parser estricto,
+// IndexedDB v2 no destructivo (drive_dhash + upload_sigs), confirm modal, API y PIN
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
 const EXEC_URL_REV = "v4.2";
+const APP_VERSION = "5.6.3";
 const INDEX_SCHEMA_VERSION = "5.6.2";
 
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
@@ -45,6 +46,7 @@ const CATALOGO_PUEBLOS_BASE = [
 ];
 
 window.FTTH_STATE = {
+  version: APP_VERSION,
   pin: localStorage.getItem("ftth_pin") || "",
   pinAdminTemp: "",
   scriptUrl: localStorage.getItem("ftth_script_url") || DEFAULT_EXEC_URL,
@@ -58,6 +60,7 @@ window.FTTH_STATE = {
   zoom: {
     lista: [],
     idx: 0,
+    loadToken: 0,
     scale: 1,
     tx: 0,
     ty: 0,
@@ -126,6 +129,8 @@ function inicializarModoLigero() {
   } else {
     aplicarModoLigero(detectarDispositivoBasico(), false);
   }
+  const vEl = document.getElementById("ajustesAppVersion");
+  if (vEl) vEl.textContent = `FTTH Studio v${APP_VERSION}`;
 }
 
 function toggleModoLigeroUsuario(checked) {
@@ -162,7 +167,7 @@ function plural(n, singular, pluralWord) {
 function textoFaltanVistas(faltanArr) {
   const arr = Array.isArray(faltanArr) ? faltanArr.filter(Boolean) : [];
   if (!arr.length) return "";
-  return arr.length === 1 ? `Falta: ${arr[0]}` : `Faltan: ${arr.join(", ")}`;
+  return arr.length === 1 ? `Falta ${arr[0]}` : `Faltan ${arr.join(", ")}`;
 }
 
 function esElementoConPotencia(tipo) {
@@ -231,6 +236,61 @@ function cerrarModalFondoSeguro(event, modalId) {
   const m = document.getElementById(modalId);
   if (m) m.style.display = "none";
 }
+
+// ==================== MODAL DE CONFIRMACIÓN REUTILIZABLE (#confirmDialogModal) ====================
+let _confirmDialogResolver = null;
+
+function mostrarConfirmDialog(opts = {}) {
+  const modal = document.getElementById("confirmDialogModal");
+  if (!modal) return Promise.resolve(false);
+
+  if (_confirmDialogResolver) {
+    const prev = _confirmDialogResolver;
+    _confirmDialogResolver = null;
+    prev(false);
+  }
+
+  const iconEl = document.getElementById("confirmDialogIcon");
+  const titEl = document.getElementById("confirmDialogTitle");
+  const msgEl = document.getElementById("confirmDialogMsg");
+  const btnCancel = document.getElementById("confirmDialogBtnCancel");
+  const btnOk = document.getElementById("confirmDialogBtnOk");
+
+  const tone = opts.okTone === "primary" ? "primary" : (opts.okTone === "warn" ? "warn" : "danger");
+  const iconTone = opts.iconTone || (tone === "primary" ? "accent" : (tone === "warn" ? "amber" : "danger"));
+
+  if (iconEl) {
+    iconEl.className = `modal-icon-badge is-${iconTone}`;
+    iconEl.textContent = opts.icon || (tone === "primary" ? "❓" : "⚠️");
+  }
+  if (titEl) titEl.textContent = opts.title || "¿Confirmar acción?";
+  if (msgEl) {
+    const msg = opts.message || "";
+    msgEl.textContent = msg;
+    msgEl.style.display = msg ? "block" : "none";
+  }
+  if (btnCancel) btnCancel.textContent = opts.cancelText || "Cancelar";
+  if (btnOk) {
+    btnOk.className = `btn-ui-${tone} btn-block`;
+    btnOk.textContent = opts.okText || "Confirmar";
+  }
+
+  abrirModalResetScroll("confirmDialogModal");
+
+  return new Promise(resolve => {
+    _confirmDialogResolver = resolve;
+  });
+}
+
+function cerrarConfirmDialog(resultado) {
+  const modal = document.getElementById("confirmDialogModal");
+  if (modal) modal.style.display = "none";
+  const fn = _confirmDialogResolver;
+  _confirmDialogResolver = null;
+  if (typeof fn === "function") fn(Boolean(resultado));
+}
+window.mostrarConfirmDialog = mostrarConfirmDialog;
+window.cerrarConfirmDialog = cerrarConfirmDialog;
 
 let _toastTimer = null;
 function mostrarToast(msg, ms = 2600) {
@@ -363,7 +423,6 @@ function etiquetaTipoElemento(tipo) {
   return "CTO";
 }
 
-// Formatea únicamente la parte de código para UI (respetando sufijos alfanuméricos en RA y sin recortar si no encaja)
 function formatearParteCodigoCorto(tipo, codigo) {
   const cod = String(codigo || "").trim();
   if (!cod) return "";
@@ -384,7 +443,6 @@ function formatearParteCodigoCorto(tipo, codigo) {
   return up.replace(/^CTO\s+/i, "");
 }
 
-// Etiqueta corta unificada en toda la UI: "CTO 24-39", "RD E-22-12", "RA E-04", "RA E-04B", "Nodo 16"
 function formatearCodigoVisible(tipo, codigo) {
   const cod = String(codigo || "").trim();
   const tipoReal = tipo || (normalizarCodigoStrict(cod)?.tipo) || "CTO";
@@ -401,7 +459,6 @@ function formatearCodigoVisible(tipo, codigo) {
     const sinPref = cod.replace(/^RA\s+/i, "");
     const m = sinPref.toUpperCase().match(/^E-[A-Z]{2,5}-(\d+[A-Z0-9]*)$/);
     if (m) return `RA E-${m[1]}`;
-    // Si no encaja en E-<PREFIJO>-<NUM>, mostrar íntegro sin recortar nada
     return `RA ${sinPref}`;
   }
   if (tipoReal === "NODO") {
@@ -534,12 +591,16 @@ function fusionarPueblosEnCatalogo() {
   FTTH_STATE.pueblosCatalogo = [...CATALOGO_PUEBLOS_BASE];
 }
 
-// ==================== INDEXEDDB SEGURO iOS + LRU 300 MINIATURAS DRIVE ====================
+// ==================== INDEXEDDB v2 (NO DESTRUCTIVO) + LRU DRIVE + dHash + FIRMAS ====================
 const IDB_NAME = "FTTH_STUDIO_DB_V3";
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const DRIVE_THUMBS_LRU_MAX = 300;
+const DRIVE_DHASH_LRU_MAX = 1500;
+const UPLOAD_SIGS_TTL_MS = 30 * 24 * 3600 * 1000;
+
 let _idbPromise = null;
 let _driveThumbsPurgeTimer = null;
+let _driveDHashPurgeTimer = null;
 
 function idbInit() {
   if (_idbPromise) return _idbPromise;
@@ -550,6 +611,8 @@ function idbInit() {
       if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
       if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
       if (!db.objectStoreNames.contains("drive_thumbs")) db.createObjectStore("drive_thumbs");
+      if (!db.objectStoreNames.contains("drive_dhash")) db.createObjectStore("drive_dhash");
+      if (!db.objectStoreNames.contains("upload_sigs")) db.createObjectStore("upload_sigs");
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -687,7 +750,7 @@ async function idbGetDriveThumbLRU(fileId) {
 function idbProgramarPurgaDriveThumbs(maxItems = DRIVE_THUMBS_LRU_MAX) {
   clearTimeout(_driveThumbsPurgeTimer);
   _driveThumbsPurgeTimer = setTimeout(() => {
-    idbPurgarDriveThumbsSiExcede(maxItems);
+    idbPurgarStoreLRUSiExcede("drive_thumbs", maxItems);
   }, 2500);
 }
 
@@ -697,11 +760,78 @@ async function idbSetDriveThumbLRU(fileId, base64Data) {
   idbProgramarPurgaDriveThumbs(DRIVE_THUMBS_LRU_MAX);
 }
 
-async function idbPurgarDriveThumbsSiExcede(maxItems = DRIVE_THUMBS_LRU_MAX) {
+async function idbGetDriveDHash(fileId) {
+  if (!fileId) return "";
+  const val = await idbGet("drive_dhash", fileId);
+  if (!val) return "";
+  if (typeof val === "string") return /^[0-9a-f]{16}$/i.test(val) ? val.toLowerCase() : "";
+  if (val && typeof val.dHash === "string" && /^[0-9a-f]{16}$/i.test(val.dHash)) {
+    return val.dHash.toLowerCase();
+  }
+  return "";
+}
+
+async function idbSetDriveDHash(fileId, dHash) {
+  const h = String(dHash || "").trim().toLowerCase();
+  if (!fileId || !/^[0-9a-f]{16}$/.test(h)) return;
+  await idbSet("drive_dhash", fileId, { dHash: h, ts: Date.now() });
+  clearTimeout(_driveDHashPurgeTimer);
+  _driveDHashPurgeTimer = setTimeout(() => {
+    idbPurgarStoreLRUSiExcede("drive_dhash", DRIVE_DHASH_LRU_MAX);
+  }, 3000);
+}
+
+async function idbGuardarFirmaUploadReciente(pueblo, codigo, vista, sigObj) {
+  if (!pueblo || !codigo || !sigObj) return;
+  const key = `${normTexto(pueblo)}|${String(codigo).trim().toUpperCase()}`;
+  const prev = await idbGet("upload_sigs", key);
+  const now = Date.now();
+  const arr = Array.isArray(prev) ? prev.filter(x => x && (now - (x.ts || 0)) <= UPLOAD_SIGS_TTL_MS) : [];
+  const entry = {
+    vista: normTexto(vista || ""),
+    fileSize: Number(sigObj.fileSize || 0),
+    dateMs: Number(sigObj.dateMs || 0),
+    fileName: normTexto(sigObj.fileName || ""),
+    dHash: String(sigObj.dHash || "").trim().toLowerCase(),
+    ts: now
+  };
+  if (!entry.dHash && !(entry.fileSize > 0 && entry.dateMs > 0)) return;
+  arr.unshift(entry);
+  await idbSet("upload_sigs", key, arr.slice(0, 30));
+}
+
+async function idbBuscarFirmaUploadReciente(pueblo, codigo, vista, foto) {
+  if (!pueblo || !codigo || !foto) return false;
+  const key = `${normTexto(pueblo)}|${String(codigo).trim().toUpperCase()}`;
+  const prev = await idbGet("upload_sigs", key);
+  if (!Array.isArray(prev) || prev.length === 0) return false;
+
+  const now = Date.now();
+  const vNorm = normTexto(vista || "");
+  const fSize = Number(foto.fileSize || 0);
+  const fDate = Number(foto.dateMs || 0);
+  const fHash = String(foto.dHash || "").trim().toLowerCase();
+
+  for (let i = 0; i < prev.length; i++) {
+    const it = prev[i];
+    if (!it || (now - (it.ts || 0)) > UPLOAD_SIGS_TTL_MS) continue;
+    if (vNorm && it.vista && it.vista !== vNorm) continue;
+
+    if (fSize > 0 && it.fileSize === fSize && fDate > 0 && it.dateMs > 0 && Math.abs(fDate - it.dateMs) <= 3000) {
+      return true;
+    }
+    if (fHash && it.dHash && typeof distanciaHammingDHash === "function" && distanciaHammingDHash(fHash, it.dHash) <= 6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function idbPurgarStoreLRUSiExcede(storeName, maxItems) {
   try {
     const db = await idbInit();
-    const tx = db.transaction("drive_thumbs", "readwrite");
-    const store = tx.objectStore("drive_thumbs");
+    const tx = db.transaction(storeName, "readwrite");
+    const store = tx.objectStore(storeName);
     const entries = [];
     const cursorReq = store.openCursor();
     cursorReq.onsuccess = e => {
@@ -859,7 +989,7 @@ async function enviarPinDesbloqueo() {
 
   errEl.style.display = "none";
   btn.disabled = true;
-  btn.textContent = "Conectando...";
+  btn.textContent = "⏳ Conectando...";
 
   try {
     const res = await apiGet({ action: "desbloquear", pin: pinVal }, 18000);
@@ -927,6 +1057,8 @@ function abrirGateAjustes() {
   ocultarGatePinDesarrollador();
   const chk = document.getElementById("toggleModoLigero");
   if (chk) chk.checked = Boolean(FTTH_STATE.liteMode);
+  const vEl = document.getElementById("ajustesAppVersion");
+  if (vEl) vEl.textContent = `FTTH Studio v${APP_VERSION}`;
   abrirModalResetScroll("pinAdminModal");
 }
 
@@ -944,7 +1076,7 @@ async function validarPinDesarrollador() {
 
   errEl.style.display = "none";
   btn.disabled = true;
-  btn.textContent = "Validando...";
+  btn.textContent = "⏳ Validando...";
 
   try {
     const res = await apiPost({ action: "validarAdmin", pinAdmin: pinAdmin }, 15000);
@@ -980,7 +1112,15 @@ function guardarEndpointPersonalizado() {
   mostrarToast("URL /exec guardada");
 }
 
-async function forzarRecargaPWA() {
+async function forzarRecargaPWA(btnEl) {
+  const targetBtn = btnEl || document.getElementById("btnActualizarAppAjustes");
+  if (targetBtn) {
+    if (targetBtn.disabled) return;
+    targetBtn.disabled = true;
+    const titleSpan = targetBtn.querySelector(".settings-row-title");
+    if (titleSpan) titleSpan.textContent = "⏳ Actualizando app...";
+  }
+  mostrarToast("⏳ Actualizando app...", 2500);
   try {
     if ("serviceWorker" in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
@@ -995,10 +1135,10 @@ async function forzarRecargaPWA() {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.2 — CORE.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.3 — CORE.JS (PARTE 2 DE 2)
 // Continuación directa de core.js (pegar inmediatamente debajo de Parte 1/2)
-// EXIF 512 KB + gpsFuente, compresión diferenciada + techo 700 KB Panorámica,
-// GPS fino, menús, visor Zoom y navegación Atrás v5.6.2
+// EXIF 512 KB, motor dHash 64 bits (< 2 ms), compresión diferenciada,
+// GPS fino, menús, visor Zoom con spinner y navegación Atrás v5.6.3
 // ============================================================================
 
 const PANORAMICA_MAX_DIM = 2560;
@@ -1216,6 +1356,95 @@ async function leerExifFoto(file) {
   };
 }
 
+// ==================== MOTOR dHash 64 BITS (< 2 ms) Y DETECCIÓN DE BORROSA ====================
+function calcularDHashCanvasSync(source, srcW, srcH) {
+  if (!source) return "";
+  try {
+    const w = Number(srcW || source.naturalWidth || source.videoWidth || source.width || 0);
+    const h = Number(srcH || source.naturalHeight || source.videoHeight || source.height || 0);
+    if (w <= 0 || h <= 0) return "";
+
+    const hc = document.createElement("canvas");
+    hc.width = 9;
+    hc.height = 8;
+    const hctx = hc.getContext("2d", { willReadFrequently: true });
+    hctx.drawImage(source, 0, 0, w, h, 0, 0, 9, 8);
+    const hdata = hctx.getImageData(0, 0, 9, 8).data;
+
+    let nibble = 0;
+    let bitPos = 0;
+    const hexChars = [];
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        const i1 = (y * 9 + x) * 4;
+        const i2 = (y * 9 + x + 1) * 4;
+        const g1 = 0.299 * hdata[i1] + 0.587 * hdata[i1 + 1] + 0.114 * hdata[i1 + 2];
+        const g2 = 0.299 * hdata[i2] + 0.587 * hdata[i2 + 1] + 0.114 * hdata[i2 + 2];
+        nibble = (nibble << 1) | (g1 > g2 ? 1 : 0);
+        bitPos++;
+        if (bitPos === 4) {
+          hexChars.push(nibble.toString(16));
+          nibble = 0;
+          bitPos = 0;
+        }
+      }
+    }
+    return hexChars.join("");
+  } catch (_) {
+    return "";
+  }
+}
+
+async function calcularDHashImagen(source) {
+  if (!source) return "";
+  try {
+    if (typeof source === "string") {
+      const srcStr = source.trim();
+      if (!srcStr) return "";
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = srcStr;
+      });
+      return calcularDHashCanvasSync(img, img.naturalWidth, img.naturalHeight);
+    }
+
+    if (typeof Blob !== "undefined" && source instanceof Blob) {
+      const dec = await decodificarImagen(source);
+      try {
+        return calcularDHashCanvasSync(dec.source, dec.width, dec.height);
+      } finally {
+        dec.cleanup();
+      }
+    }
+
+    return calcularDHashCanvasSync(
+      source,
+      source.naturalWidth || source.width,
+      source.naturalHeight || source.height
+    );
+  } catch (_) {
+    return "";
+  }
+}
+
+function distanciaHammingDHash(h1, h2) {
+  const a = String(h1 || "").trim().toLowerCase();
+  const b = String(h2 || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{16}$/.test(a) || !/^[0-9a-f]{16}$/.test(b)) return 99;
+  let dist = 0;
+  for (let i = 0; i < 16; i++) {
+    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
+    while (x) { dist += x & 1; x >>= 1; }
+  }
+  return dist;
+}
+
+function distanciaHammingHex(h1, h2) {
+  return distanciaHammingDHash(h1, h2);
+}
+
 function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
   let blurScore = 999;
   let esBorrosa = false;
@@ -1267,42 +1496,9 @@ function analizarNitidezYHuellaCanvas(source, srcW, srcH) {
       esBorrosa = blurScore < 135 || (blurScore < 175 && ratioContraste < 2.8);
     }
 
-    const hc = document.createElement("canvas");
-    hc.width = 9;
-    hc.height = 8;
-    const hctx = hc.getContext("2d", { willReadFrequently: true });
-    hctx.drawImage(c, 0, 0, size, size, 0, 0, 9, 8);
-    const hdata = hctx.getImageData(0, 0, 9, 8).data;
-    let nibble = 0, bitPos = 0;
-    const hexChars = [];
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 8; x++) {
-        const i1 = (y * 9 + x) * 4;
-        const i2 = (y * 9 + x + 1) * 4;
-        const g1 = hdata[i1] * 0.3 + hdata[i1 + 1] * 0.59 + hdata[i1 + 2] * 0.11;
-        const g2 = hdata[i2] * 0.3 + hdata[i2 + 1] * 0.59 + hdata[i2 + 2] * 0.11;
-        nibble = (nibble << 1) | (g1 > g2 ? 1 : 0);
-        bitPos++;
-        if (bitPos === 4) {
-          hexChars.push(nibble.toString(16));
-          nibble = 0;
-          bitPos = 0;
-        }
-      }
-    }
-    dHash = hexChars.join("");
+    dHash = calcularDHashCanvasSync(source, srcW, srcH);
   } catch (_) {}
   return { blurScore, esBorrosa, dHash };
-}
-
-function distanciaHammingHex(h1, h2) {
-  if (!h1 || !h2 || h1.length !== h2.length) return 99;
-  let dist = 0;
-  for (let i = 0; i < h1.length; i++) {
-    let x = parseInt(h1[i], 16) ^ parseInt(h2[i], 16);
-    while (x) { dist += x & 1; x >>= 1; }
-  }
-  return dist;
 }
 
 function aplicarFiltroCanvasSeguro(ctx, filterStr) {
@@ -1905,7 +2101,14 @@ document.addEventListener("click", e => {
   cerrarFlotantes();
 });
 
-// ==================== VISOR ZOOM CARRUSEL FOCAL ====================
+// ==================== VISOR ZOOM CARRUSEL FOCAL + OVERLAY DE CARGA ====================
+function setZoomLoading(activo, texto = "Cargando imagen...") {
+  const ov = document.getElementById("zoomLoadingOverlay");
+  const txt = document.getElementById("zoomLoadingText");
+  if (txt && texto) txt.textContent = texto;
+  if (ov) ov.style.display = activo ? "flex" : "none";
+}
+
 function cerrarMenuZoom() {
   const menu = document.getElementById("zoomDotsMenu");
   if (menu) menu.style.display = "none";
@@ -2282,12 +2485,12 @@ function abrirZoomLista(lista, idxInicial = 0) {
   z.lastTapTs = 0;
   z.lista = lista;
   z.idx = Math.max(0, Math.min(lista.length - 1, idxInicial));
-  renderZoomActual();
   document.getElementById("zoomModal").style.display = "flex";
+  renderZoomActual();
 }
 
-function abrirZoomSimple(src, caption = "") {
-  abrirZoomLista([{ src, caption, actions: [] }], 0);
+function abrirZoomSimple(src, caption = "", fileIdOpcional = "") {
+  abrirZoomLista([{ src: src || "", fileId: fileIdOpcional || "", caption, actions: [] }], 0);
 }
 
 function actualizarListaZoom(nuevaLista, nuevoIdx) {
@@ -2311,6 +2514,7 @@ function renderZoomActual() {
   const item = z.lista[z.idx];
   if (!item) return;
 
+  const myToken = ++z.loadToken;
   cerrarMenuZoom();
   setZoomTrackOffset(0, false);
   resetZoomView(false);
@@ -2319,13 +2523,71 @@ function renderZoomActual() {
   const imgPrev = document.getElementById("zoomImgPrev");
   const imgNext = document.getElementById("zoomImgNext");
 
-  if (imgCurr) imgCurr.src = item.src;
+  if (imgCurr) {
+    imgCurr.onload = null;
+    imgCurr.onerror = null;
+    if (item.src) {
+      setZoomLoading(false);
+      imgCurr.style.visibility = "visible";
+      imgCurr.src = item.src;
+    } else if (typeof item.loadSrc === "function" || item.fileId) {
+      imgCurr.src = "";
+      imgCurr.style.visibility = "hidden";
+      setZoomLoading(true, "Cargando imagen...");
+      const loaderPromise = typeof item.loadSrc === "function"
+        ? item.loadSrc()
+        : (typeof window.obtenerImagenDriveCacheada === "function"
+          ? window.obtenerImagenDriveCacheada(item.fileId)
+          : Promise.resolve(""));
+
+      Promise.resolve(loaderPromise).then(resSrc => {
+        if (z.loadToken !== myToken) return;
+        const zm = document.getElementById("zoomModal");
+        if (!zm || zm.style.display !== "flex") return;
+        if (resSrc) {
+          item.src = resSrc;
+          imgCurr.onload = () => {
+            if (z.loadToken !== myToken) return;
+            imgCurr.style.visibility = "visible";
+            setZoomLoading(false);
+          };
+          imgCurr.onerror = () => {
+            if (z.loadToken !== myToken) return;
+            setZoomLoading(false);
+            mostrarToast("No se pudo mostrar la imagen", 2400);
+          };
+          imgCurr.src = resSrc;
+          if (imgCurr.complete && imgCurr.naturalWidth > 0) {
+            imgCurr.style.visibility = "visible";
+            setZoomLoading(false);
+          }
+        } else {
+          setZoomLoading(false);
+          mostrarToast("No se pudo cargar la imagen", 2600);
+        }
+      }).catch(() => {
+        if (z.loadToken !== myToken) return;
+        setZoomLoading(false);
+        mostrarToast("Error cargando la imagen", 2600);
+      });
+    } else {
+      setZoomLoading(false);
+      imgCurr.src = "";
+      imgCurr.style.visibility = "hidden";
+    }
+  }
 
   if (len > 1) {
     const prevItem = z.lista[(z.idx - 1 + len) % len];
     const nextItem = z.lista[(z.idx + 1) % len];
-    if (imgPrev) { imgPrev.src = prevItem ? prevItem.src : ""; imgPrev.style.display = "block"; }
-    if (imgNext) { imgNext.src = nextItem ? nextItem.src : ""; imgNext.style.display = "block"; }
+    if (imgPrev) {
+      imgPrev.src = (prevItem && prevItem.src) ? prevItem.src : "";
+      imgPrev.style.display = (prevItem && prevItem.src) ? "block" : "none";
+    }
+    if (imgNext) {
+      imgNext.src = (nextItem && nextItem.src) ? nextItem.src : "";
+      imgNext.style.display = (nextItem && nextItem.src) ? "block" : "none";
+    }
   } else {
     if (imgPrev) { imgPrev.src = ""; imgPrev.style.display = "none"; }
     if (imgNext) { imgNext.src = ""; imgNext.style.display = "none"; }
@@ -2400,25 +2662,39 @@ function navegarZoom(dir) {
 
 function cerrarZoom() {
   const z = FTTH_STATE.zoom;
+  z.loadToken++;
   clearTimeout(z.snapTimer);
   z.snapping = false;
   z.pinching = false;
   z.panning = false;
   z.swiping = false;
   z.lastTapTs = 0;
+  setZoomLoading(false);
   cerrarMenuZoom();
   document.getElementById("zoomModal").style.display = "none";
   setZoomTrackOffset(0, false);
   const imgCurr = document.getElementById("zoomImg");
   const imgPrev = document.getElementById("zoomImgPrev");
   const imgNext = document.getElementById("zoomImgNext");
-  if (imgCurr) imgCurr.src = "";
+  if (imgCurr) { imgCurr.onload = null; imgCurr.onerror = null; imgCurr.src = ""; imgCurr.style.visibility = "visible"; }
   if (imgPrev) imgPrev.src = "";
   if (imgNext) imgNext.src = "";
   resetZoomView(false);
 }
 
 document.addEventListener("keydown", e => {
+  const cd = document.getElementById("confirmDialogModal");
+  if (cd && cd.style.display === "flex") {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      cerrarConfirmDialog(false);
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      cerrarConfirmDialog(true);
+    }
+    return;
+  }
+
   const zm = document.getElementById("zoomModal");
   if (zm && zm.style.display === "flex") {
     if (e.key === "Escape") {
@@ -2455,7 +2731,14 @@ window.addEventListener("popstate", () => {
 });
 
 window.handleAndroidBack = function (desdePopstate) {
-  // Prioridad 1: Visor Zoom (si se abrió desde #dupDriveFotoModal, vuelve limpiamente a él sin cerrarlo)
+  // Prioridad 1: Modal de confirmación propio (#confirmDialogModal) -> resuelve false
+  const confirmEl = document.getElementById("confirmDialogModal");
+  if (confirmEl && confirmEl.style.display === "flex") {
+    cerrarConfirmDialog(false);
+    return "HANDLED";
+  }
+
+  // Prioridad 2: Visor Zoom (vuelve limpiamente a Comparativa / Duplicado / Confirmar subida)
   if (document.getElementById("zoomModal")?.style.display === "flex") {
     if (FTTH_STATE.zoom.menuOpen) {
       cerrarMenuZoom();
@@ -2482,6 +2765,14 @@ window.handleAndroidBack = function (desdePopstate) {
   const ddAbiertos = Array.from(document.querySelectorAll(".custom-dd-menu")).filter(m => m.style.display === "block");
   if (ddAbiertos.length > 0) {
     ddAbiertos.forEach(m => { m.style.display = "none"; });
+    return "HANDLED";
+  }
+
+  // Prioridad 3: Comparativa desde Confirmar subida -> vuelve a Confirmar subida sin cerrarlo
+  const cmpEl = document.getElementById("compararSubidaModal");
+  if (cmpEl && cmpEl.style.display === "flex") {
+    if (typeof window.cerrarComparadorSubida === "function") window.cerrarComparadorSubida();
+    else cmpEl.style.display = "none";
     return "HANDLED";
   }
 
