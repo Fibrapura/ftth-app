@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
-  <link rel="stylesheet" href="./styles.css?v=5.6.3" />
+  <link rel="stylesheet" href="./styles.css?v=5.6.4" />
 </head>
 <body>
 
@@ -122,7 +122,7 @@
         </div>
       </div>
 
-      <div id="ajustesAppVersion" class="settings-version-foot">FTTH Studio v5.6.3</div>
+      <div id="ajustesAppVersion" class="settings-version-foot">FTTH Studio v5.6.4</div>
     </div>
   </div>
 
@@ -173,50 +173,7 @@
     </div>
   </div>
 
-  <!-- 3B. COMPARADOR LADO A LADO DESDE CONFIRMAR SUBIDA -->
-  <div id="compararSubidaModal" class="modal-overlay is-compare-top" onclick="cerrarModalFondoSeguro(event, 'compararSubidaModal')">
-    <div class="modal-box" onclick="event.stopPropagation()">
-      <div class="flex justify-between items-start gap-2 mb-1">
-        <span id="cmpSubidaTitle" class="text-[15px] font-extrabold ds-pure">👁️ Comparar fotos</span>
-        <button type="button" class="btn-ui-secondary btn-ui-icon mp-close-btn" onclick="cerrarComparadorSubida()" title="Cerrar">✕</button>
-      </div>
-      <div id="cmpSubidaSub" class="text-[12px] ds-muted mb-1"></div>
-      <div id="cmpSubidaDriveName" class="text-[11px] font-mono ds-muted mb-1.5"></div>
-      <div id="cmpSubidaVerdict" class="info-plain-text mb-2.5"></div>
-
-      <div id="cmpSubidaSwitcher" class="cmp-switcher" style="display:none;">
-        <button type="button" id="cmpSubidaPrevNew" class="btn-ui-secondary btn-ui-xs" onclick="cambiarIndiceFotoNuevaComparador(-1)">‹ Anterior</button>
-        <span id="cmpSubidaCounter" class="text-[11.5px] font-mono ds-soft font-bold">Foto 1/2</span>
-        <button type="button" id="cmpSubidaNextNew" class="btn-ui-secondary btn-ui-xs" onclick="cambiarIndiceFotoNuevaComparador(1)">Siguiente ›</button>
-      </div>
-
-      <div class="dup-compare-grid">
-        <div class="dup-compare-col">
-          <div id="cmpSubidaLblNueva" class="dup-compare-lbl">Nueva para subir</div>
-          <button type="button" id="cmpSubidaBoxNueva" class="dup-compare-box is-clickable" title="Ampliar foto nueva">
-            <img id="cmpSubidaImgNueva" src="" alt="Foto nueva" />
-            <span id="cmpSubidaZoomHintNueva" class="dup-zoom-hint" aria-hidden="true">🔍</span>
-          </button>
-        </div>
-        <div class="dup-compare-col">
-          <div class="dup-compare-lbl">Actual en Drive</div>
-          <button type="button" id="cmpSubidaBoxActual" class="dup-compare-box is-clickable" title="Ampliar foto actual en Drive" disabled>
-            <img id="cmpSubidaImgActual" src="" alt="Foto en Drive" style="display:none;" />
-            <div id="cmpSubidaActualLoading" class="dup-compare-loading" style="display:none;">
-              <span class="ftth-spinner"></span>
-              <span>Cargando...</span>
-            </div>
-            <div id="cmpSubidaActualPlaceholder" class="dup-compare-placeholder" style="display:none;">Sin vista previa</div>
-            <span id="cmpSubidaZoomHintActual" class="dup-zoom-hint" style="display:none;" aria-hidden="true">🔍</span>
-          </button>
-        </div>
-      </div>
-
-      <button type="button" class="btn-ui-secondary btn-block" onclick="cerrarComparadorSubida()">Volver a Confirmar subida</button>
-    </div>
-  </div>
-
-  <!-- 4. VISOR ZOOM CARRUSEL PEGADO AL DEDO + ZOOM FOCAL -->
+  <!-- 4. VISOR ZOOM CARRUSEL PEGADO AL DEDO + COMPARADOR DESLIZABLE + ZOOM FOCAL -->
   <div id="zoomModal" class="modal-overlay zoom-modal-top">
     <div id="zoomViewport" class="zoom-viewport">
       <div id="zoomTrack" class="zoom-track">
@@ -228,6 +185,10 @@
     <div id="zoomLoadingOverlay" class="zoom-loading-overlay" style="display:none;">
       <span class="ftth-spinner ftth-spinner-lg"></span>
       <span id="zoomLoadingText" class="text-[12.5px] font-semibold ds-soft">Cargando imagen...</span>
+    </div>
+    <div id="zoomTopBar" class="zoom-top-bar" style="display:none;">
+      <div id="zoomTopBadge" class="zoom-top-badge"></div>
+      <div id="zoomTopSub" class="zoom-top-sub" style="display:none;"></div>
     </div>
     <button id="zoomScalePill" type="button" class="btn-ui-secondary zoom-scale-pill" style="display:none;" onclick="event.stopPropagation(); resetZoomView(true)">1.0x ↺</button>
     <div class="zoom-top-right">
@@ -322,7 +283,7 @@
     </div>
   </div>
 
-  <!-- 10. MODAL VER FOTOS / SELECTOR MOVER O UNIR LOCAL -->
+  <!-- 10. MODAL VER FOTOS / SELECTOR MOVER O PASAR FOTOS LOCAL -->
   <div id="fotosDriveModal" class="modal-overlay" onclick="cerrarModalFotosDrive()">
     <div class="modal-box" onclick="event.stopPropagation()">
       <div class="flex justify-between items-center mb-1">
@@ -395,14 +356,14 @@
       <div class="dup-compare-grid">
         <div class="dup-compare-col">
           <div class="dup-compare-lbl">Nueva</div>
-          <button type="button" id="dupModalBoxNueva" class="dup-compare-box is-clickable" title="Ampliar foto nueva">
+          <button type="button" id="dupModalBoxNueva" class="dup-compare-box is-clickable" title="Comparar foto nueva">
             <img id="dupModalImgNueva" src="" alt="Foto nueva" />
             <span id="dupModalZoomHintNueva" class="dup-zoom-hint" aria-hidden="true">🔍</span>
           </button>
         </div>
         <div class="dup-compare-col">
           <div class="dup-compare-lbl">Actual en Drive</div>
-          <button type="button" id="dupModalBoxActual" class="dup-compare-box is-clickable" title="Ampliar foto actual en Drive" disabled>
+          <button type="button" id="dupModalBoxActual" class="dup-compare-box is-clickable" title="Comparar foto actual en Drive" disabled>
             <img id="dupModalImgActual" src="" alt="Foto en Drive" style="display:none;" />
             <div id="dupModalActualSpinner" class="dup-compare-loading" style="display:none;">
               <span class="ftth-spinner"></span>
@@ -430,6 +391,11 @@
         <button type="button" id="confirmDialogBtnOk" class="btn-ui-danger btn-block" onclick="cerrarConfirmDialog(true)">Confirmar</button>
       </div>
     </div>
+  </div>
+
+  <!-- 14. POPOVER COMPACTO DE AVISO OCR EN MINIATURA (100 % VISIBLE EN 360px) -->
+  <div id="ocrMismatchPopover" class="ocr-popover-overlay" style="display:none;" onclick="cerrarOcrMismatchPopover()">
+    <div id="ocrMismatchBox" class="ocr-popover-box" onclick="event.stopPropagation()"></div>
   </div>
 
   <!-- MENÚS FLOTANTES GLOBALES (position: fixed, BLINDADOS DENTRO DEL VIEWPORT) -->
@@ -490,15 +456,15 @@
     <!-- ESCENARIO DE VISTAS (3 PESTAÑAS FIJAS: CAJAS · MAPA · LISTADO) -->
     <main id="tabStage" class="tab-stage">
 
-      <!-- PESTAÑA 1: 📸 CAJAS — ESTRUCTURA FIJA EN 3 ZONAS -->
+      <!-- PESTAÑA 1: 📸 CAJAS — DOCK SUPERIOR FIJO + SCROLL + AYUDA CENTRADA + FAB SUBIR -->
       <section id="vistaCajas" class="tab-pane pane-cajas is-active">
         <!-- ZONA 1 SUPERIOR FIJA: CAPTURA SIEMPRE ARRIBA DEL TODO -->
         <div id="cajasCaptureDock" class="cajas-capture-dock"></div>
 
-        <!-- ZONA 2 CENTRAL CON SCROLL: BANNER GPS, TARJETAS, HUÉRFANAS Y AYUDA PLANA -->
+        <!-- ZONA 2 CENTRAL CON SCROLL: BANNER GPS, TARJETAS Y HUÉRFANAS -->
         <div id="cajasScrollArea" class="cajas-scroll-area">
           <div class="tab-pane-inner">
-            <div class="box">
+            <div id="cajasMainBox" class="box">
               <div id="cajasGpsBannerSlot"></div>
 
               <div id="cajasTopActions" class="cajas-top-bar" style="display:none;">
@@ -518,20 +484,20 @@
                 </div>
               </div>
 
-              <div id="cajasEmptyState"></div>
               <div id="contenedorCajas"></div>
               <div id="contenedorHuerfanas"></div>
             </div>
           </div>
         </div>
 
-        <!-- ZONA 3 INFERIOR FIJA: SUBIR SIEMPRE AL ALCANCE DEL PULGAR -->
-        <div id="cajasUploadBar" class="cajas-upload-bar" style="display:none;">
-          <div class="cajas-upload-inner">
-            <button type="button" id="btnSubirGlobal" class="btn-ui-primary btn-block btn-lg" onclick="abrirConfirmacionSubida(null)">
-              ☁️ Subir fotos
-            </button>
-          </div>
+        <!-- AYUDA PLANA CENTRADA (SIN RECUADRO · FADE-OUT 3s · CERO REBOTES GPS) -->
+        <div id="cajasEmptyState" class="cajas-empty-float" style="display:none;" aria-hidden="true"></div>
+
+        <!-- BOTÓN FLOTANTE OVALADO SUBIR A LA DERECHA (pointer-events SOLO EN EL BOTÓN) -->
+        <div id="cajasUploadBar" class="cajas-fab-wrap" style="display:none;">
+          <button type="button" id="btnSubirGlobal" class="btn-ui-primary cajas-fab-btn" onclick="abrirConfirmacionSubida(null)">
+            ☁️ Subir (0)
+          </button>
         </div>
       </section>
 
@@ -642,9 +608,9 @@
 
   <div id="toastBar" class="toast-bar"></div>
 
-  <script src="./core.js?v=5.6.3"></script>
-  <script src="./ruleta.js?v=5.6.3"></script>
-  <script src="./mapa-dxf.js?v=5.6.3"></script>
-  <script src="./app.js?v=5.6.3"></script>
+  <script src="./core.js?v=5.6.4"></script>
+  <script src="./ruleta.js?v=5.6.4"></script>
+  <script src="./mapa-dxf.js?v=5.6.4"></script>
+  <script src="./app.js?v=5.6.4"></script>
 </body>
 </html>
