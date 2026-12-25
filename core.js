@@ -1,12 +1,12 @@
 // ============================================================================
-// FTTH STUDIO PRO v5.6.3 — CORE.JS (PARTE 1 DE 2)
+// FTTH STUDIO PRO v5.6.4 — CORE.JS (PARTE 1 DE 2)
 // Estado global, APP_VERSION, Modo Ligero, Diseño 3 (3/3), parser estricto,
 // IndexedDB v2 no destructivo (drive_dhash + upload_sigs), confirm modal, API y PIN
 // ============================================================================
 
 const DEFAULT_EXEC_URL = "https://script.google.com/macros/s/AKfycby0LaOX4M3C6gn0HlKUQwYi4yAJKuBCh_hZfiJjLZDQplyRHy430c3F70hoeGHtudCI/exec";
 const EXEC_URL_REV = "v4.2";
-const APP_VERSION = "5.6.3";
+const APP_VERSION = "5.6.4";
 const INDEX_SCHEMA_VERSION = "5.6.2";
 
 if (localStorage.getItem("ftth_exec_rev") !== EXEC_URL_REV) {
@@ -1135,10 +1135,10 @@ async function forzarRecargaPWA(btnEl) {
 }
 
 // ============================================================================
-// FTTH STUDIO PRO v5.6.3 — CORE.JS (PARTE 2 DE 2)
+// FTTH STUDIO PRO v5.6.4 — CORE.JS (PARTE 2 DE 2)
 // Continuación directa de core.js (pegar inmediatamente debajo de Parte 1/2)
 // EXIF 512 KB, motor dHash 64 bits (< 2 ms), compresión diferenciada,
-// GPS fino, menús, visor Zoom con spinner y navegación Atrás v5.6.3
+// GPS fino, menús, visor Zoom comparador con precarga y navegación Atrás v5.6.4
 // ============================================================================
 
 const PANORAMICA_MAX_DIM = 2560;
@@ -2062,6 +2062,15 @@ function cerrarFlotantes(exceptMenuId) {
     }
   }
 
+  if (exceptMenuId !== "ocrMismatchPopover") {
+    if (typeof window.cerrarOcrMismatchPopover === "function") {
+      window.cerrarOcrMismatchPopover();
+    } else {
+      const op = document.getElementById("ocrMismatchPopover");
+      if (op) op.style.display = "none";
+    }
+  }
+
   if (typeof window.onCerrarRuletasCabecera === "function") {
     window.onCerrarRuletasCabecera();
   }
@@ -2093,7 +2102,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   if (t && typeof t.closest === "function") {
     if (t.closest(".zoom-dots-btn, .zoom-dots-menu")) return;
-    if (t.closest(`.wheel-drawer, .custom-dd-menu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, ${DOTS_TRIGGER_SELECTOR}`)) {
+    if (t.closest(`#ocrMismatchPopover, .ocr-badge, .wheel-drawer, .custom-dd-menu, #vistaSelectorFloatMenu, .vista-selector-btn, .element-title-btn, .pueblo-pill, ${DOTS_TRIGGER_SELECTOR}`)) {
       return;
     }
   }
@@ -2101,7 +2110,7 @@ document.addEventListener("click", e => {
   cerrarFlotantes();
 });
 
-// ==================== VISOR ZOOM CARRUSEL FOCAL + OVERLAY DE CARGA ====================
+// ==================== VISOR ZOOM CARRUSEL FOCAL + COMPARADOR DESLIZABLE ====================
 function setZoomLoading(activo, texto = "Cargando imagen...") {
   const ov = document.getElementById("zoomLoadingOverlay");
   const txt = document.getElementById("zoomLoadingText");
@@ -2476,6 +2485,43 @@ function iniciarEventosZoomUniversal() {
   });
 }
 
+function resolverLoaderZoomItem(item) {
+  if (!item) return null;
+  if (typeof item.loadSrc === "function") return item.loadSrc();
+  if (item.fileId && typeof window.obtenerImagenDriveCacheada === "function") {
+    return window.obtenerImagenDriveCacheada(item.fileId, { timeoutMs: 15000 });
+  }
+  return null;
+}
+
+function precargarVecinoZoom(item, imgEl, myToken) {
+  if (!item || !imgEl) return;
+  if (item.src) {
+    imgEl.src = item.src;
+    imgEl.style.display = "block";
+    return;
+  }
+  imgEl.src = "";
+  imgEl.style.display = "none";
+  if (item._preloading) return;
+  const loader = resolverLoaderZoomItem(item);
+  if (!loader) return;
+
+  item._preloading = true;
+  Promise.resolve(loader).then(resSrc => {
+    item._preloading = false;
+    if (!resSrc) return;
+    item.src = resSrc;
+    const z = FTTH_STATE.zoom;
+    const zm = document.getElementById("zoomModal");
+    if (!zm || zm.style.display !== "flex" || z.loadToken !== myToken) return;
+    imgEl.src = resSrc;
+    imgEl.style.display = "block";
+  }).catch(() => {
+    item._preloading = false;
+  });
+}
+
 function abrirZoomLista(lista, idxInicial = 0) {
   if (!lista || !lista.length) return;
   iniciarEventosZoomUniversal();
@@ -2508,6 +2554,40 @@ function actualizarListaZoom(nuevaLista, nuevoIdx) {
   renderZoomActual();
 }
 
+function actualizarBarraSuperiorZoom(item, idx, len) {
+  const zm = document.getElementById("zoomModal");
+  const topBar = document.getElementById("zoomTopBar");
+  const topBadge = document.getElementById("zoomTopBadge");
+  const topSub = document.getElementById("zoomTopSub");
+  if (!topBar || !topBadge || !topSub) return;
+
+  const lbl = typeof item.getTopLabel === "function" ? item.getTopLabel(idx, len) : (item.topLabel || "");
+  const sub = typeof item.getTopSub === "function" ? item.getTopSub(idx, len) : (item.topSub || "");
+  const tone = item.topTone || "";
+  const subTone = item.topSubTone || "";
+
+  if (lbl) {
+    topBar.style.display = "flex";
+    topBadge.className = "zoom-top-badge" + (tone === "new" ? " is-new" : (tone === "drive" ? " is-drive" : ""));
+    topBadge.textContent = lbl;
+    if (sub) {
+      topSub.style.display = "inline-flex";
+      topSub.className = "zoom-top-sub" + (subTone === "same" ? " is-same" : (subTone === "diff" ? " is-diff" : ""));
+      topSub.textContent = sub;
+    } else {
+      topSub.style.display = "none";
+      topSub.textContent = "";
+    }
+    if (zm) zm.classList.add("has-top-bar");
+  } else {
+    topBar.style.display = "none";
+    topBadge.textContent = "";
+    topSub.style.display = "none";
+    topSub.textContent = "";
+    if (zm) zm.classList.remove("has-top-bar");
+  }
+}
+
 function renderZoomActual() {
   const z = FTTH_STATE.zoom;
   const len = z.lista.length;
@@ -2518,6 +2598,7 @@ function renderZoomActual() {
   cerrarMenuZoom();
   setZoomTrackOffset(0, false);
   resetZoomView(false);
+  actualizarBarraSuperiorZoom(item, z.idx, len);
 
   const imgCurr = document.getElementById("zoomImg");
   const imgPrev = document.getElementById("zoomImgPrev");
@@ -2534,11 +2615,7 @@ function renderZoomActual() {
       imgCurr.src = "";
       imgCurr.style.visibility = "hidden";
       setZoomLoading(true, "Cargando imagen...");
-      const loaderPromise = typeof item.loadSrc === "function"
-        ? item.loadSrc()
-        : (typeof window.obtenerImagenDriveCacheada === "function"
-          ? window.obtenerImagenDriveCacheada(item.fileId)
-          : Promise.resolve(""));
+      const loaderPromise = resolverLoaderZoomItem(item);
 
       Promise.resolve(loaderPromise).then(resSrc => {
         if (z.loadToken !== myToken) return;
@@ -2546,6 +2623,10 @@ function renderZoomActual() {
         if (!zm || zm.style.display !== "flex") return;
         if (resSrc) {
           item.src = resSrc;
+          if (typeof item.onLoadedSrc === "function") {
+            try { item.onLoadedSrc(resSrc); } catch (_) {}
+          }
+          actualizarBarraSuperiorZoom(item, z.idx, len);
           imgCurr.onload = () => {
             if (z.loadToken !== myToken) return;
             imgCurr.style.visibility = "visible";
@@ -2580,13 +2661,14 @@ function renderZoomActual() {
   if (len > 1) {
     const prevItem = z.lista[(z.idx - 1 + len) % len];
     const nextItem = z.lista[(z.idx + 1) % len];
-    if (imgPrev) {
-      imgPrev.src = (prevItem && prevItem.src) ? prevItem.src : "";
-      imgPrev.style.display = (prevItem && prevItem.src) ? "block" : "none";
-    }
-    if (imgNext) {
-      imgNext.src = (nextItem && nextItem.src) ? nextItem.src : "";
-      imgNext.style.display = (nextItem && nextItem.src) ? "block" : "none";
+    precargarVecinoZoom(prevItem, imgPrev, myToken);
+    if (nextItem === prevItem) {
+      if (imgNext) {
+        imgNext.src = (nextItem && nextItem.src) ? nextItem.src : "";
+        imgNext.style.display = (nextItem && nextItem.src) ? "block" : "none";
+      }
+    } else {
+      precargarVecinoZoom(nextItem, imgNext, myToken);
     }
   } else {
     if (imgPrev) { imgPrev.src = ""; imgPrev.style.display = "none"; }
@@ -2594,7 +2676,10 @@ function renderZoomActual() {
   }
 
   const cap = document.getElementById("zoomCaption");
-  const textoCap = item.caption ? (len > 1 ? `${item.caption} (${z.idx + 1}/${len})` : item.caption) : "";
+  const ocultarContador = Boolean(item.topLabel);
+  const textoCap = item.caption
+    ? ((len > 1 && !ocultarContador) ? `${item.caption} (${z.idx + 1}/${len})` : item.caption)
+    : "";
   if (cap) {
     cap.textContent = textoCap;
     cap.style.display = textoCap ? "block" : "none";
@@ -2671,7 +2756,13 @@ function cerrarZoom() {
   z.lastTapTs = 0;
   setZoomLoading(false);
   cerrarMenuZoom();
-  document.getElementById("zoomModal").style.display = "none";
+  const zm = document.getElementById("zoomModal");
+  if (zm) {
+    zm.style.display = "none";
+    zm.classList.remove("has-top-bar");
+  }
+  const topBar = document.getElementById("zoomTopBar");
+  if (topBar) topBar.style.display = "none";
   setZoomTrackOffset(0, false);
   const imgCurr = document.getElementById("zoomImg");
   const imgPrev = document.getElementById("zoomImgPrev");
@@ -2738,13 +2829,21 @@ window.handleAndroidBack = function (desdePopstate) {
     return "HANDLED";
   }
 
-  // Prioridad 2: Visor Zoom (vuelve limpiamente a Comparativa / Duplicado / Confirmar subida)
+  // Prioridad 2: Visor Zoom (vuelve limpiamente a Confirmar subida / Duplicado / Cajas)
   if (document.getElementById("zoomModal")?.style.display === "flex") {
     if (FTTH_STATE.zoom.menuOpen) {
       cerrarMenuZoom();
       return "HANDLED";
     }
     cerrarZoom();
+    return "HANDLED";
+  }
+
+  // Prioridad 3: Popover compacto de discrepancia OCR en miniatura
+  const ocrPop = document.getElementById("ocrMismatchPopover");
+  if (ocrPop && ocrPop.style.display === "flex") {
+    if (typeof window.cerrarOcrMismatchPopover === "function") window.cerrarOcrMismatchPopover();
+    else ocrPop.style.display = "none";
     return "HANDLED";
   }
 
@@ -2765,14 +2864,6 @@ window.handleAndroidBack = function (desdePopstate) {
   const ddAbiertos = Array.from(document.querySelectorAll(".custom-dd-menu")).filter(m => m.style.display === "block");
   if (ddAbiertos.length > 0) {
     ddAbiertos.forEach(m => { m.style.display = "none"; });
-    return "HANDLED";
-  }
-
-  // Prioridad 3: Comparativa desde Confirmar subida -> vuelve a Confirmar subida sin cerrarlo
-  const cmpEl = document.getElementById("compararSubidaModal");
-  if (cmpEl && cmpEl.style.display === "flex") {
-    if (typeof window.cerrarComparadorSubida === "function") window.cerrarComparadorSubida();
-    else cmpEl.style.display = "none";
     return "HANDLED";
   }
 
